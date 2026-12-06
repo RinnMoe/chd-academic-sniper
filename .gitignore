@@ -1,0 +1,21 @@
+# Android 构建与本地环境
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+android/captures/
+android/local.properties
+.kotlin/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+*.tmp
+*.bak
