@@ -1839,7 +1839,7 @@ class EngineRegressionTest {
                 "prerelease": false,
                 "name": "草稿",
                 "body": "不应被选中",
-                "html_url": "https://github.com/sanyi-app/chd-academic-sniper/releases/tag/v1.5.0-draft",
+                "html_url": "https://github.com/sany1i/chd-academic-sniper/releases/tag/v1.5.0-draft",
                 "assets": []
               },
               {
@@ -1848,7 +1848,7 @@ class EngineRegressionTest {
                 "prerelease": false,
                 "name": "v1.4.1 正式版",
                 "body": "优化 UI 并支持应用内检查更新",
-                "html_url": "https://github.com/sanyi-app/chd-academic-sniper/releases/tag/v1.4.1",
+                "html_url": "https://github.com/sany1i/chd-academic-sniper/releases/tag/v1.4.1",
                 "assets": [
                   {"name": "app-debug.apk", "browser_download_url": "https://example.com/debug.apk", "size": 19000000},
                   {"name": "CHD_Academic_Sniper_Android_v1.4.1_release.apk", "browser_download_url": "https://example.com/release.apk", "size": 12500000}
@@ -1866,7 +1866,33 @@ class EngineRegressionTest {
         val upToDate = com.chd.academicsniper.core.AppUpdater.parseCheckResult(mockJson, "1.4.1")
         assertTrue("已是最新时返回 UpToDate", upToDate is com.chd.academicsniper.core.AppUpdater.CheckResult.UpToDate)
 
-        // 3. Manifest 权限与 FileProvider 声明门禁
+        // 3. 免 API 限流网页兜底解析测试（releases/latest 跳转 + expanded_assets HTML）
+        assertEquals(
+            "v1.4.1",
+            com.chd.academicsniper.core.AppUpdater.extractTagFromRedirectUrl(
+                "https://github.com/sany1i/chd-academic-sniper/releases/tag/v1.4.1"
+            )
+        )
+        assertNull(
+            com.chd.academicsniper.core.AppUpdater.extractTagFromRedirectUrl(
+                "https://github.com/sany1i/chd-academic-sniper/releases"
+            )
+        )
+        val mockExpandedHtml = """
+            <ul>
+              <li><a href="/sany1i/chd-academic-sniper/releases/download/v1.4.1/app-debug.apk">debug</a></li>
+              <li><a href="/sany1i/chd-academic-sniper/releases/download/v1.4.1/CHD_Academic_Sniper_Android_v1.4.1_release.apk">release</a></li>
+            </ul>
+        """.trimIndent()
+        val webApk = com.chd.academicsniper.core.AppUpdater.parseApkAssetFromExpandedHtml(mockExpandedHtml)
+        assertNotNull("网页兜底必须能提取 release APK", webApk)
+        assertEquals("CHD_Academic_Sniper_Android_v1.4.1_release.apk", webApk?.name)
+        assertEquals(
+            "https://github.com/sany1i/chd-academic-sniper/releases/download/v1.4.1/CHD_Academic_Sniper_Android_v1.4.1_release.apk",
+            webApk?.downloadUrl
+        )
+
+        // 4. Manifest 权限与 FileProvider 声明门禁
         val manifest = findUp("android/app/src/main/AndroidManifest.xml")!!.readText(Charsets.UTF_8)
         assertTrue("Manifest 必须声明 REQUEST_INSTALL_PACKAGES", manifest.contains("REQUEST_INSTALL_PACKAGES"))
         assertTrue("Manifest 必须声明 FileProvider", manifest.contains("androidx.core.content.FileProvider"))
@@ -1875,7 +1901,7 @@ class EngineRegressionTest {
     @Test
     fun testAboutShareAppFeature() {
         assertEquals(
-            "https://github.com/sanyi-app/chd-academic-sniper/releases/latest",
+            "https://github.com/sany1i/chd-academic-sniper/releases/latest",
             com.chd.academicsniper.core.AppSharer.SHARE_URL
         )
         val txt = com.chd.academicsniper.core.AppSharer.shareText("1.4.0")

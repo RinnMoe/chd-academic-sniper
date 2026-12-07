@@ -5,8 +5,8 @@
 # 学术活动抢票助手 · Android
 
 <p>
-  <a href="https://github.com/sanyi-app/chd-academic-sniper/releases/latest">
-    <img src="https://img.shields.io/github/v/release/sanyi-app/chd-academic-sniper?logo=github&label=GitHub%20Release&style=for-the-badge" alt="Latest Release" />
+  <a href="https://github.com/sany1i/chd-academic-sniper/releases/latest">
+    <img src="https://img.shields.io/github/v/release/sany1i/chd-academic-sniper?logo=github&label=GitHub%20Release&style=for-the-badge" alt="Latest Release" />
   </a>
 </p>
 
@@ -16,7 +16,7 @@
 
 ## 下载安装
 
-前往 [Releases](https://github.com/sanyi-app/chd-academic-sniper/releases/latest) 下载最新的 *_release.apk 安装即可。应用内置 **设置 → 关于 → 检查更新**，支持直接从 GitHub 获取后续版本更新。
+前往 [Releases](https://github.com/sany1i/chd-academic-sniper/releases/latest) 下载最新的 *_release.apk 安装即可。应用内置 **设置 → 关于 → 检查更新**，支持直接从 GitHub 获取后续版本更新。
 
 ## 主要功能
 

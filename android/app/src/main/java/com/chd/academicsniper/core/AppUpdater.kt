@@ -7,32 +7,40 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 
 /**
- * GitHub Release 检查更新与 APK 下载安装器（零第三方依赖）。
+ * GitHub Release 检查更新与 APK 下载安装器（零第三方依赖 + 免 API 限流兜底）。
  *
- * 仓库：https://github.com/sanyi-app/chd-academic-sniper
- * - 通过 GitHub Releases API 拉取最新非草稿版本（同时兼容正式版与 -beta 预发布版）；
- * - 优先选取 release APK 资产，支持流式下载进度回调与重定向追踪；
+ * 仓库：https://github.com/sany1i/chd-academic-sniper
+ * - 优先请求 GitHub Releases API 获取完整更新日志与文件大小（兼容正式版与 -beta 预发布版）；
+ * - 若因校园网/共享节点导致 api.github.com 触发 403 限流（60次/小时），
+ *   自动降级走网页端 `releases/latest` 302 跳转 + `expanded_assets` 解析最新版本号与 APK 链接，
+ *   不消耗 GitHub API 额度；
  * - 下载完成后经 FileProvider 唤起系统安装器，同时保留浏览器直达 Release 页兜底。
  */
 object AppUpdater {
-    const val GITHUB_OWNER = "sanyi-app"
+    const val GITHUB_OWNER = "sany1i"
     const val GITHUB_REPO = "chd-academic-sniper"
     const val RELEASES_API_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=10"
     const val RELEASES_PAGE_URL =
         "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
+    const val RELEASES_LATEST_WEB_URL =
+        "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
 
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 30_000
     private const val MAX_REDIRECTS = 6
+
+    private val EXPANDED_APK_HREF_REGEX = Regex(
+        """href="([^"]*/releases/download/[^"]+\.apk)""""
+    )
 
     data class ApkAsset(
         val name: String,
@@ -59,12 +67,14 @@ object AppUpdater {
 
     /**
      * 向 GitHub 查询是否有比 [currentVersion] 更新的 Release。
+     * API 限流（403）或异常时自动降级为网页跳转解析，避免校园网共享 IP 频繁触发限额。
      */
     fun checkLatestRelease(
         currentVersion: String,
         apiUrl: String = RELEASES_API_URL
     ): CheckResult {
-        return try {
+        var apiError: String? = null
+        try {
             val conn = openConnection(apiUrl, accept = "application/vnd.github+json")
             try {
                 val code = conn.responseCode
@@ -72,22 +82,130 @@ object AppUpdater {
                     ?.bufferedReader(Charsets.UTF_8)
                     ?.use { it.readText() }
                     .orEmpty()
-                if (code == 404) {
-                    return CheckResult.UpToDate(null)
+                when {
+                    code in 200..299 -> return parseCheckResult(body, currentVersion)
+                    code == 404 -> return CheckResult.UpToDate(null)
+                    code == 403 -> apiError = "GitHub API 限流，已尝试网页检查"
+                    else -> apiError = "GitHub 返回 HTTP $code"
                 }
-                if (code == 403 && body.contains("rate limit", ignoreCase = true)) {
-                    return CheckResult.Error("GitHub 请求次数受限，请稍后再试")
-                }
-                if (code !in 200..299) {
-                    return CheckResult.Error("GitHub 返回 HTTP $code")
-                }
-                parseCheckResult(body, currentVersion)
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
+            apiError = "连接 GitHub 失败：${e.message ?: "网络异常"}"
+        }
+
+        // 免 API 限流兜底：直接通过 github.com/.../releases/latest 302 跳转获取最新 Tag 与 APK
+        val fallback = checkViaWebFallback(currentVersion)
+        return if (fallback is CheckResult.Error && apiError != null) {
+            CheckResult.Error(apiError)
+        } else {
+            fallback
+        }
+    }
+
+    /**
+     * 免 API 限流网页兜底：
+     * 1. 请求 `releases/latest`（禁止自动重定向）读取 Location 中的 `/releases/tag/<tag>`；
+     * 2. 若版本更新，再读取 `releases/expanded_assets/<tag>` 提取 release APK 下载链接。
+     */
+    internal fun checkViaWebFallback(
+        currentVersion: String,
+        latestWebUrl: String = RELEASES_LATEST_WEB_URL
+    ): CheckResult {
+        return try {
+            val conn = (URL(latestWebUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                instanceFollowRedirects = false
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                setRequestProperty("User-Agent", "CHD-Academic-Sniper-Android")
+            }
+            val code: Int
+            val location: String?
+            try {
+                code = conn.responseCode
+                location = conn.getHeaderField("Location")
+            } finally {
+                conn.disconnect()
+            }
+
+            if (code == 404 || location.isNullOrBlank()) {
+                return CheckResult.UpToDate(null)
+            }
+            val resolvedLoc = URL(URL(latestWebUrl), location).toString()
+            val tag = extractTagFromRedirectUrl(resolvedLoc) ?: return CheckResult.UpToDate(null)
+            val normalized = normalizeVersion(tag)
+            if (!isNewer(normalized, currentVersion)) {
+                return CheckResult.UpToDate(tag)
+            }
+
+            // 解析该版本下的 APK 附件
+            val expandedUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/expanded_assets/$tag"
+            val apk = runCatching {
+                val assetConn = openConnection(expandedUrl, accept = "text/html")
+                try {
+                    if (assetConn.responseCode in 200..299) {
+                        val html = assetConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        parseApkAssetFromExpandedHtml(html)
+                    } else null
+                } finally {
+                    assetConn.disconnect()
+                }
+            }.getOrNull()
+
+            CheckResult.UpdateAvailable(
+                ReleaseInfo(
+                    tagName = tag,
+                    version = normalized,
+                    title = tag,
+                    notes = "",
+                    htmlUrl = resolvedLoc,
+                    prerelease = tag.contains("-"),
+                    publishedAt = null,
+                    apk = apk
+                )
+            )
+        } catch (e: Exception) {
             CheckResult.Error("连接 GitHub 失败：${e.message ?: "网络异常"}")
         }
+    }
+
+    /**
+     * 从 `https://github.com/.../releases/tag/v1.4.0` 中提取版本号标签 `v1.4.0`。
+     */
+    internal fun extractTagFromRedirectUrl(url: String): String? {
+        val marker = "/releases/tag/"
+        val idx = url.indexOf(marker)
+        if (idx < 0) return null
+        val raw = url.substring(idx + marker.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim('/')
+        if (raw.isEmpty()) return null
+        return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+    }
+
+    /**
+     * 从 GitHub `releases/expanded_assets/<tag>` HTML 片段中提取最适合安装的 APK 资产。
+     */
+    internal fun parseApkAssetFromExpandedHtml(
+        html: String,
+        hostPrefix: String = "https://github.com"
+    ): ApkAsset? {
+        val apks = EXPANDED_APK_HREF_REGEX.findAll(html).mapNotNull { m ->
+            val href = m.groupValues[1].trim()
+            if (href.isEmpty()) return@mapNotNull null
+            val fullUrl = if (href.startsWith("http://") || href.startsWith("https://")) {
+                href
+            } else {
+                "$hostPrefix$href"
+            }
+            val rawName = href.substringAfterLast('/')
+            val name = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
+            ApkAsset(name = name, downloadUrl = fullUrl, sizeBytes = -1L)
+        }.distinctBy { it.downloadUrl }.toList()
+        return choosePreferredApk(apks)
     }
 
     /**
@@ -112,7 +230,6 @@ object AppUpdater {
                 publishedAt = obj.optString("published_at").trim().ifEmpty { null },
                 apk = apk
             )
-            // 优先选版本号最高且带 APK 资产的 Release；若都不带 APK 则取版本号最高者
             if (best == null) {
                 best = candidate
             } else {
@@ -130,9 +247,6 @@ object AppUpdater {
         }
     }
 
-    /**
-     * 从 Release 资产列表中挑出最适合安装的 APK（优先 release 包，避开 debug 包）。
-     */
     internal fun pickApkAsset(assets: JSONArray): ApkAsset? {
         val apks = mutableListOf<ApkAsset>()
         for (i in 0 until assets.length()) {
@@ -147,6 +261,10 @@ object AppUpdater {
                 )
             }
         }
+        return choosePreferredApk(apks)
+    }
+
+    private fun choosePreferredApk(apks: List<ApkAsset>): ApkAsset? {
         if (apks.isEmpty()) return null
         return apks.firstOrNull {
             it.name.contains("release", ignoreCase = true) && !it.name.contains("debug", ignoreCase = true)
@@ -154,20 +272,9 @@ object AppUpdater {
             ?: apks.first()
     }
 
-    /**
-     * 规范化版本号（去除前缀 v/V 与空格）。
-     */
     fun normalizeVersion(raw: String): String =
         raw.trim().removePrefix("v").removePrefix("V").trim()
 
-    /**
-     * 语义版本号比较：返回 >0 表示 a > b，0 表示相等，<0 表示 a < b。
-     *
-     * 规则：
-     * - 逐段比较主数字（`1.4` == `1.4.0`，`1.3.12` > `1.3.9`）；
-     * - 主数字相同时，正式版 > 预发布版（`1.4` > `1.4-beta`）；
-     * - 同为预发布版时按分段比较（`1.4-beta.2` > `1.4-beta.1`，`1.4-rc` > `1.4-beta` > `1.4-alpha`）。
-     */
     fun compareVersions(a: String, b: String): Int {
         val na = normalizeVersion(a)
         val nb = normalizeVersion(b)
@@ -184,7 +291,7 @@ object AppUpdater {
         }
 
         if (preA == null && preB == null) return 0
-        if (preA == null) return 1   // 正式版 > 预发布版
+        if (preA == null) return 1
         if (preB == null) return -1
 
         val tokensA = preA.lowercase().split('.', '-', '_')
@@ -211,16 +318,12 @@ object AppUpdater {
         return if (idx < 0) v to null else v.substring(0, idx) to v.substring(idx + 1).ifBlank { null }
     }
 
-    /**
-     * 流式下载 APK 到应用缓存目录 `cache/updates/`，并实时回调进度。
-     */
     fun downloadApk(
         context: Context,
         asset: ApkAsset,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        // 清理旧缓存包，避免占用空间
         dir.listFiles()?.forEach { old ->
             if (old.name != asset.name) old.delete()
         }
@@ -271,9 +374,6 @@ object AppUpdater {
         }
     }
 
-    /**
-     * 经 FileProvider 唤起系统 APK 安装器。
-     */
     fun installApk(context: Context, apkFile: File): Boolean {
         return runCatching {
             val uri = FileProvider.getUriForFile(
@@ -302,9 +402,6 @@ object AppUpdater {
         }
     }
 
-    /**
-     * 用系统浏览器打开 GitHub Release 页面或 APK 链接（兜底方式）。
-     */
     fun openInBrowser(context: Context, url: String) {
         runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
