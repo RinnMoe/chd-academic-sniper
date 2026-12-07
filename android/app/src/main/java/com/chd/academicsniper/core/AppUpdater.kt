@@ -17,13 +17,13 @@ import java.net.URL
 /**
  * GitHub Release 检查更新与 APK 下载安装器（零第三方依赖）。
  *
- * 仓库：https://github.com/wxsanyi/chd-academic-sniper
+ * 仓库：https://github.com/sanyi-app/chd-academic-sniper
  * - 通过 GitHub Releases API 拉取最新非草稿版本（同时兼容正式版与 -beta 预发布版）；
  * - 优先选取 release APK 资产，支持流式下载进度回调与重定向追踪；
  * - 下载完成后经 FileProvider 唤起系统安装器，同时保留浏览器直达 Release 页兜底。
  */
 object AppUpdater {
-    const val GITHUB_OWNER = "wxsanyi"
+    const val GITHUB_OWNER = "sanyi-app"
     const val GITHUB_REPO = "chd-academic-sniper"
     const val RELEASES_API_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=10"

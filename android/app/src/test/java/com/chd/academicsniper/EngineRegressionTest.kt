@@ -1839,7 +1839,7 @@ class EngineRegressionTest {
                 "prerelease": false,
                 "name": "草稿",
                 "body": "不应被选中",
-                "html_url": "https://github.com/wxsanyi/chd-academic-sniper/releases/tag/v1.5.0-draft",
+                "html_url": "https://github.com/sanyi-app/chd-academic-sniper/releases/tag/v1.5.0-draft",
                 "assets": []
               },
               {
@@ -1848,7 +1848,7 @@ class EngineRegressionTest {
                 "prerelease": false,
                 "name": "v1.4.1 正式版",
                 "body": "优化 UI 并支持应用内检查更新",
-                "html_url": "https://github.com/wxsanyi/chd-academic-sniper/releases/tag/v1.4.1",
+                "html_url": "https://github.com/sanyi-app/chd-academic-sniper/releases/tag/v1.4.1",
                 "assets": [
                   {"name": "app-debug.apk", "browser_download_url": "https://example.com/debug.apk", "size": 19000000},
                   {"name": "CHD_Academic_Sniper_Android_v1.4.1_release.apk", "browser_download_url": "https://example.com/release.apk", "size": 12500000}
@@ -1875,7 +1875,7 @@ class EngineRegressionTest {
     @Test
     fun testAboutShareAppFeature() {
         assertEquals(
-            "https://github.com/wxsanyi/chd-academic-sniper/releases/latest",
+            "https://github.com/sanyi-app/chd-academic-sniper/releases/latest",
             com.chd.academicsniper.core.AppSharer.SHARE_URL
         )
         val txt = com.chd.academicsniper.core.AppSharer.shareText("1.4.0")
