@@ -1,198 +1,118 @@
 # 学术活动抢票助手 · Android 版
 
-> ## 📦 我要装到手机上，APK 在哪？
->
-> ```
-> dist/android/CHD_Academic_Sniper_Android_v1.4_beta_release.apk
-> ```
->
-> 用 `release` 那个（12MB）。传到手机点击安装即可（需在设置里允许「未知来源」）。
->
-> `debug` 那个是同一个应用的调试版（包名带 `.debug`，可与正式版共存），平时用不着。
->
-> **两个位置的关系**：`android\app\build\outputs\apk\` 是 Gradle 的标准输出，
-> 但那个目录有 300MB 构建产物、时常被清理；`dist\android\` 是**稳定的成品导出位置**，
-> 每次跑 `build.ps1` 都会自动刷新它，所以认准 `dist\android\` 就不会找不到。
+长安大学学术活动抢票、票夹管理与出勤归档客户端，基于 **Kotlin + Jetpack Compose + Material 3** 原生开发。
 
-这是桌面版（仓库根目录的 Node.js + Web 版本）的 **Android 原生 Kotlin 重写**。
+## 下载与更新
 
-## 为什么是重写而不是"打包"
+- **直接安装**：前往 [GitHub Releases](https://github.com/sany1i/chd-academic-sniper/releases/latest) 下载最新的 `*_release.apk` 安装即可（需允许安装未知来源应用）。
+- **应用内检查更新**：支持在 **设置 → 关于 → 检查更新** 中检测 GitHub Releases 新版本、流式下载 APK 并自动唤起系统安装器；当校园网或共享出口触发 GitHub API 60 次/小时限流时，会自动降级走网页端 `releases/latest` 解析，避免检查失败。
+- **一键分享**：在 **设置 → 关于 → 分享应用** 中支持面对面扫码下载、系统分享链接或直接发送本机安装包给同学。
 
-桌面版是「Node HTTP 服务 + 网页」架构，其中运行时是 Windows 的 `node.exe`（92MB），
-安卓根本跑不了。所以只能换运行时；而 iOS 完全不支持 Node，安卓也只能靠维护停滞的
-nodejs-mobile。既然目标是只跑安卓、且后续不再频繁更新，**原生重写**是唯一能同时保住
-体验与后台能力的路径（双代码库的维护代价在这个前提下可以接受）。
+## 核心功能
 
-## 校园登录取凭证（推荐方式）
+### 1. 校园统一身份认证登录
+- 应用内 WebView 直接走学校统一身份认证（CAS）自动提取凭证并同步学籍档案，无需手动抓包。
+- 仅记住上次登录的学号，**绝不保存密码**；通过 `network_security_config.xml` 仅对 `ids.chd.edu.cn` 放行初始跳转明文，其余通信全部强制 HTTPS。
 
-不用再从微信复制链接粘贴 —— 应用内直接走**学校统一身份认证**，与「长大课表」App 是同一条路。
+### 2. 活动大厅
+- **双模式同步**：支持轻量刷新首页（不丢失历史缓存）与全量同步全校活动；后台切回前台时自动检测缓存新鲜度。
+- **多维筛选与搜索**：支持关键词搜索及分类、校区、状态、认定学分、活动时段五维筛选（筛选面板随列表滚动，小屏也能完整查看）。
+- **实时余票探测**：卡片点击直接查看活动详情；底栏余票徽章点击即可实时探测余票，未探测场次不虚报。
 
-### 为什么这条路走得通（已实测）
+### 3. 抢票控制台
+- **毫秒级时钟对齐**：基于多样本 HTTP Date 截断补偿（+500ms）与均值估计对齐服务器时间，开抢期间自动冻结偏移防漂移；支持手动一键校准。
+- **精准冲刺与合规闸门**：支持预约倒计时开火、挂机捡漏、立即抢票与「立即测试单发」；纯函数 `GrabGate` 统一约束抢票时间窗口，截止后立即停手。
+- **后台保活**：支持前台常驻通知与倒计时屏幕常亮（可在设置中实时开关）。
 
-```
-GET https://xshd.chd.edu.cn/teunk/index/login
-  → 302  Location: http://ids.chd.edu.cn/authserver/login?service=https%3A%2F%2Fxshd.chd.edu.cn%2Fteunk%2Findex%2Flogin
-```
+### 4. 我的票夹与出勤归档
+- **在线退选**：开讲前支持在线退选，退选按钮与右侧操作物理隔离并配二次确认。
+- **现场扫码与检票凭证**：集成 CameraX + ZXing 纯离线扫码（支持相册选图，无需 GMS），核销后自动弹出 1:1 微信端检票凭证；扫码界面内置外部签到小程序核验提醒。
+- **学分出勤看板**：精确区分 **学术学分（校级+院级 `a+b场`）** 与 **科创实践学分**，自动与票夹去重。
+- **自主登记**：支持登记校方活动系统外的线下讲座/活动（内置日历与 24 小时制时钟点选、修改与删除），仅保存在本地统计。
 
-**活动系统本身就是一个注册过的统一认证（Apereo CAS）服务**，而且微信 UA 与 PC UA 都会跳统一认证，
-并不强制走微信。登录链路：
+### 5. 后台活动监控
+- 基于系统原生 `JobScheduler` 弹性窗口（Flex Window）低功耗定时巡检新发布讲座，发现新活动时发送系统通知；
+- 支持开机自启（`BootReceiver`）、夜间 `23:00–08:00` 自动静默免打扰、低电量不罢工，平时不常驻通知栏。
 
-1. WebView 打开 `/teunk/index/login` → 自动跳到统一身份认证平台
-2. 应用**自动填入学号**（记住上次的，密码绝不代填也不保存），用户输密码；如出现滑块则拖动
-3. CAS 带 ticket 回调 `/teunk/index/login`
-4. 该页面把 JWT 写入 `localStorage.token_info`
-   （活动系统前端 bundle 里确认：先读 `localStorage.token_info`，再兜底读 URL 的 `?token=`，
-   最后作为 `Authorization` 头发出 —— 与桌面版 `cdp_login.js` 扒的是同一个东西）
-5. 应用注入脚本取出 JWT → 写入配置 → 自动校验并拉取档案
+### 6. 界面与设备适配
+- 基于 Material 3 零阴影表面色阶分层与原生矢量图标设计，完整支持浅色 / 深色模式。
+- 依据实际可用宽度（`BoxWithConstraints`）自适应手机竖屏、横屏分栏、平板多列网格及系统大字体缩放。
 
-### 实现要点
+## 本地构建
 
-- **注入脚本会轮询约 9 秒**：`/teunk/index/login` 是 Vue SPA，Token 是在前端 JS 跑起来之后
-  才写进 localStorage 的，`onPageFinished` 那一刻往往还没有，固定延时一次容易漏。
-- **只对 `ids.chd.edu.cn` 放开明文 HTTP**：登录入口会 302 到 `http://ids.chd.edu.cn/...`
-  （随后才 301 升到 https），Android 9+ 默认禁明文，不放开会导致认证页加载失败。
-  这里用 `network_security_config.xml` 精确放行单个域名，**不用全局 `usesCleartextTraffic`**，
-  其余流量仍强制 HTTPS。
-- **不保存密码**：只记住学号，用于下次自动填写。多打一次密码的成本，
-  远小于把学校账号密码长期留在手机上的风险。
-
-> 登录入口与 CAS 跳转、以及活动系统前端读 Token 的代码路径，都是实测/读 bundle 确认的；
-> **完整的「输密码 → 回调 → 拿到 Token」闭环未在真机验证过**（我这边没有可用凭据，也不应该用别人的密码）。
-> 万一学校改了登录流程，备选的「粘贴微信链接」路径仍然可用。
-
-## 与桌面版的功能对齐
-
-| 能力 | 状态 |
-| :--- | :--- |
-| Token 导入（**校园统一认证登录** / 粘贴 / 剪贴板 / 微信分享 intent） | 已实现 |
-| 时钟对齐（多次采样取最小 RTT，运行期冻结偏移） | 已实现，语义逐条对齐 |
-| 活动大厅（本地持久缓存 / 搜索 / 四维筛选 / 分页） | 已实现 |
-| **筛选面板随列表滚动**（小屏也能看全全部筛选条件） | 已实现 |
-| 活动刷新：**「更新」只拉第一页** / **「获取所有活动」全量拉取** | 已实现（与桌面版一致） |
-| 余票展示：**状态标签 + 「余票 / 总票」数字**（与桌面版同构，未探测不谎报） | 已实现 |
-| 学分认定分类（学术学分 vs 科创实践学分） | 已实现，判定顺序与桌面版一致 |
-| 校区归类（含"线上优先判定"与"本部即北院"修正） | 已实现 |
-| 抢票引擎（倒计时 / 自旋锁 / 重试预算 / 结果语义） | 已实现，29 项回归测试覆盖 |
-| 抢票窗口合规闸门（启动校验 + 每轮校验 + 服务端拦截，判定抽成纯函数 `GrabGate`） | 已实现 |
-| **测试开关：允许对已截止活动挂机**（默认关闭） | 已实现 |
-| 时钟精度：Date 头秒截断 +500ms 补偿、多样本均值（σ 259ms→18ms） | 已实现 |
-| **手动时钟校准入口**（控制台「📡 校准」，走多样本同步） | 已实现 |
-| 挂机队列 / 立即抢票 / **任务卡「⚡ 立即测试单发」** / 查余票 | 已实现 |
-| 我的票夹（简洁卡片 + 「详情」弹窗，字段与桌面版【检票状态】同为 10 项） | 已实现（判定抽成纯函数 `TicketRows`） |
-| 学籍档案 + 五维统计 + 复制摘要 | 已实现 |
-| 前台服务保活 + 抢票时屏幕常亮 | 已实现（可开关） |
-| Webhook 推送 + 本地通知 | 已实现 |
-| 应用内自动更新 | **未实现**（桌面版该功能已按要求默认隐藏） |
-
-## 界面适配（重点）
-
-针对手机 / 横屏 / 平板 / 大字体 / 深色模式分别做了处理：
-
-- **断点**：`< 600dp` 底部导航 + 单列；`600~839dp` 侧边导航 + 双列；`>= 840dp` 侧边导航 + 三列
-- **宽度取自实际可用宽度**（`BoxWithConstraints`）而非屏幕宽度 —— 分屏/小窗/折叠屏才准
-- **中文长标签**：底部导航用短标签（"抢票"），侧边导航才用完整标签（"抢票控制台"），
-  避免窄屏 + 大字体下标签换行或截断
-- **筛选栏**用 `FlowRow` 自动折行：校区 7 项 + 状态 5 项 + 学分 3 项 + 时段 4 项，窄屏必然折行
-- **字号一律 sp**，不写死 dp 高度，跟随系统「字体大小/显示大小」缩放
-- **中文行高**在 Material3 默认基础上整体上调（约 1.5 倍字号），方块字不显拥挤
-- **横屏（高度 < 480dp）** 抢票控制台改为左右分栏，避免日志区被挤成一条缝
-- **平板限宽**：正文区最大宽度 720/960dp 并居中，不让单行文字长得无法阅读
-- **Edge-to-edge + insets**：内容画到状态栏/手势条之下，导航栏与顶栏各自避让，挖孔屏不被遮挡
-- **深色模式**：完整补齐（桌面版没有），并保留品牌蓝与学分语义色不被壁纸取色冲淡
-- 已内置 4 组 `@Preview`：手机竖屏 / 手机横屏 / 平板 / 1.8 倍大字体
-
-## 构建
-
-工具链放在**独立目录** `D:\AndroidToolchain\`（不属于任何项目 —— 避免清理某个项目时连带毁掉构建能力）：
-
-| 组件 | 位置 | 体积 |
-| :--- | :--- | ---: |
-| JDK 17.0.14 (Zulu) | `D:\AndroidToolchain\jdk17` | 308 MB |
-| Android SDK（platform 34 / build-tools 34.0.0 / platform-tools） | `D:\AndroidToolchain\android-sdk` | 342 MB |
-| Gradle 8.9 | `D:\AndroidToolchain\gradle-8.9` | 144 MB |
-
-**一键构建**（脚本会自动查找工具链，也支持用 `JAVA_HOME` / `ANDROID_HOME` / `GRADLE_HOME` 覆盖）：
+环境要求：**JDK 17**、**Android SDK (compileSdk/targetSdk 34, minSdk 24)**、**Gradle 8.9**。
 
 ```powershell
-.\build.ps1                  # debug + release + 单元测试
-.\build.ps1 -Task test       # 只跑回归测试
-.\build.ps1 -Clean           # 先清理再构建
-.\build.ps1 -Install         # 构建后用 adb 装到已连接的手机
+cd android
+.\build.ps1                  # 构建 debug + release 并运行单元测试
+.\build.ps1 -Task test       # 仅运行单元测试
+.\build.ps1 -Clean           # 清理后重新构建
+.\build.ps1 -Install         # 编译并通过 adb 安装到已连接设备
 ```
 
-也可以手工调用（等价）：
+或直接调用 Gradle：
 
-```powershell
-$env:JAVA_HOME = 'D:\AndroidToolchain\jdk17'
-& 'D:\AndroidToolchain\gradle-8.9\bin\gradle.bat' -p $PWD assembleDebug
-& 'D:\AndroidToolchain\gradle-8.9\bin\gradle.bat' -p $PWD testDebugUnitTest
+```bash
+cd android
+gradle testDebugUnitTest assembleRelease
 ```
 
-产物：`app\build\outputs\apk\debug\app-debug.apk` 与 `app\build\outputs\apk\release\app-release.apk`
+APK 输出位置：`app/build/outputs/apk/release/app-release.apk`（`build.ps1` 会同时导出到仓库 `dist/android/` 目录）。
 
-安装：把 APK 传到手机，点击安装（需在设置里允许"未知来源"）。应用未上架任何商店 ——
-商店不接受此类自动化工具，只能侧载。
+## 技术栈与架构
 
-> `app\build\` 会有 300MB 左右的构建产物（已 gitignore）。不需要时直接删掉即可，
-> 下次构建会重新生成；成品 APK 另有导出（见下）。
-
-## 技术选型
-
-- **Compose + Material3**：自适应布局能力最强（这正是本次的重点要求）
-- **Kotlin 2.0.21 + `org.jetbrains.kotlin.plugin.compose`**：Kotlin 2.0 起 Compose 编译器随 Kotlin 发布，
-  彻底免掉"Kotlin 版本 ↔ Compose 编译器版本对不上"的老问题
-- **零第三方运行时依赖**：网络用 `HttpURLConnection`，JSON 用平台内置 `org.json`，
-  与桌面版"零 npm 依赖"的取向一致，也少一整类版本兼容风险
-- **不用 DI 框架**：`AppContainer` 手工装配，单元测试可直接 new 出对象来跑
-- **抢票状态挂在 Application**：Activity 反复重建也不会打断倒计时（桌面版靠独立 Node 进程达到同样效果）
-- **不用 java.time**：minSdk 24 上需要 core library desugaring，而本项目只需解析与格式化，
-  `SimpleDateFormat` + `ThreadLocal` 足够
-
-## 已知限制（诚实说明）
-
-1. **后台保活不是免死金牌**。国产 ROM（小米/华为/OPPO/vivo）的省电策略仍可能清理后台。
-   最可靠的做法是**放票前后把应用保持在前台、屏幕常亮**；前台服务只是第二道保险。
-2. **校方时间字段只精确到秒**（`yyyy-M-d H:m:s`），无法表达毫秒级窗口。
-   这也正是引擎采用"约 5 秒重试预算"而不是单次精确开火的原因 —— 抖动会被预算吸收。
-3. **没有自动更新**。商店不接受，只能手动安装新 APK。
-4. `退票` 接口已移植到网络层但**未接入界面** —— 避免误触发出会真实改变报名状态的操作。
-5. 未在真机上验证过。已完成的验证是：编译通过、29 项回归测试通过、APK 结构校验通过。
-   真机需重点验证：4G/5G 下校方接口可达性与那个硬编码微信 UA 是否被区别对待。
+- **UI**：Jetpack Compose + Material 3 + `material-icons-extended`
+- **扫码**：CameraX (`1.3.4`) + ZXing Core (`3.5.3`) 纯字节码离线解码
+- **网络与存储**：标准 `HttpURLConnection` + 系统内置 `org.json` + `SharedPreferences`（无第三方网络/序列化重依赖）
+- **状态管理**：抢票引擎与调度器挂载在 `Application` 容器（`AppContainer`）中，界面重建不中断倒计时
 
 ## 目录结构
 
-```
+```text
 android/app/src/main/java/com/chd/academicsniper/
-├── SniperApp.kt              Application, 持有全局容器
-├── SniperService.kt          挂机前台服务(保活 + 常驻通知)
-├── MainActivity.kt           edge-to-edge + 通知权限 + 微信分享导入 Token
-├── TokenLoginActivity.kt     WebView 校园统一认证登录, 取出 JWT
-├── core/                     业务核心(与桌面版 src/ 一一对应)
-│   ├── AppContainer.kt       手工装配(不用 DI 框架, 便于单测)
-│   ├── ChdApi.kt             网络层(含 ActivityApi 接口, 便于单测桩化)
-│   ├── Models.kt             Activity / UserProfile(JSONObject 包装)
-│   ├── ConfigStore.kt        配置(对应 config.json)
-│   ├── AuthManager.kt        身份校验(对应 auth.js)
-│   ├── TimeSynchronizer.kt   时钟对齐(对应 timeSync.js)
-│   ├── SniperEngine.kt       抢票引擎(对应 sniper.js)
-│   ├── SniperTask.kt         任务快照与事件
-│   ├── SniperCoordinator.kt  任务表 + 合规闸门(对应 webServer 的 snipe 路由)
-│   ├── GrabGate.kt           抢票窗口合规判定(纯函数, 有单测钉住语义)
-│   ├── CardAction.kt         卡片按钮判定(纯函数, 有单测钉住分支顺序)
-│   ├── ActivityCache.kt      活动缓存(对应 activityCache.js)
-│   ├── RegistrationService.kt 票夹与检票(对应 my-tickets / ticket-status)
-│   ├── Classification.kt     学分/校区/时段/状态(纯函数, 便于单测)
-│   ├── ActivityExt.kt        Activity → 分类的桥接
-│   ├── TimeUtil.kt           时间解析与格式化
-│   └── Notifier.kt           通知 + Webhook(对应 notifier.js)
-── ui/
-    ├── App.kt                自适应导航壳(底部栏/侧边栏切换)
-    ├── AppViewModel.kt       界面状态中枢
-    ├── LoginBus.kt           登录结果在 Activity 与 ViewModel 间回传
-    ├── adaptive/WindowSize.kt 断点、限宽、insets 工具
-    ├── theme/                主题(浅色/深色/中文行高)
-    ├── components/Common.kt  徽章、筛选芯片、信息行
-    └── screens/              五个页面
+├── SniperApp.kt                  Application 入口，持有全局容器
+├── MainActivity.kt               Edge-to-edge 宿主与微信分享 Token 接收
+├── TokenLoginActivity.kt         WebView 校园统一身份认证登录
+├── SniperService.kt              抢票前台保活服务
+├── ActivityWatcherService.kt     低功耗后台活动巡检 JobService
+├── BootReceiver.kt               开机自动恢复后台监控
+├── core/                         核心业务层
+│   ├── AppContainer.kt           依赖装配容器
+│   ├── ChdApi.kt                 校方接口通信层
+│   ├── Models.kt                 活动与学籍数据模型
+│   ├── ConfigStore.kt            本地配置持久化
+│   ├── AuthManager.kt            凭证校验与管理
+│   ├── TimeSynchronizer.kt       服务器时钟校准与锁
+│   ├── TimeUtil.kt               时间解析、倒计时与区间格式化
+│   ├── SniperEngine.kt           核心抢票冲刺引擎
+│   ├── SniperTask.kt             任务状态快照与事件
+│   ├── SniperCoordinator.kt      多任务调度与合规闸门
+│   ├── GrabGate.kt               抢票窗口合规判定（纯函数）
+│   ├── CardAction.kt             活动卡片操作状态判定（纯函数）
+│   ├── ActivityCache.kt          活动本地缓存与合并同步
+│   ├── RegistrationService.kt    报名票夹、退选、扫码核销与出勤归档
+│   ├── CustomAttendanceStore.kt  自主登记活动本地存储
+│   ├── Classification.kt         学分、校区、时段与状态分类（纯函数）
+│   ├── ActivityExt.kt            Activity 扩展属性
+│   ├── TicketRows.kt             报名详情字段与状态位映射（纯函数）
+│   ├── VotesLabel.kt             余票标签与计数逻辑（纯函数）
+│   ├── Notifier.kt               本地系统通知与 Webhook 推送
+│   ├── AppUpdater.kt             GitHub Releases 检查更新与 APK 安装器
+│   └── AppSharer.kt              二维码生成、链接与安装包分享
+└── ui/                           界面层
+    ├── App.kt                    自适应导航壳（底部栏 / 侧边栏）与全局生命周期
+    ├── AppViewModel.kt           界面状态与动作中枢
+    ├── LoginBus.kt               登录结果回传通道
+    ├── adaptive/WindowSize.kt    屏幕断点与边距工具
+    ├── theme/                    Material 3 浅色/深色色板与中文排版
+    ├── components/               通用组件（Common、QrScannerDialog）
+    └── screens/                  大厅、抢票、票夹、档案、设置与自主登记弹窗
+
 android/app/src/test/java/com/chd/academicsniper/
-└── EngineRegressionTest.kt   桌面版 66 项断言的 Kotlin 移植(29 个测试方法)
+└── EngineRegressionTest.kt       引擎、时钟、分类、票夹、监控与更新全套单元测试
 ```
+
+## 使用说明
+
+1. **后台保活建议**：不同品牌手机系统省电策略差异较大，开启「后台活动监控」或挂机抢票前建议在系统设置中为本应用开启「无限制」电池策略与「自启动」；放票冲刺前后保持应用在前台亮屏最稳妥。
+2. **现场签到提醒**：校方部分活动会使用外部微信小程序签到，使用本应用「扫码」核销前请先确认现场二维码属于学术活动系统签到码。
