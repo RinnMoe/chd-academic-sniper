@@ -54,7 +54,7 @@ import com.chd.academicsniper.ui.theme.BadgePracticeBg
 import com.chd.academicsniper.ui.theme.BadgePracticeFg
 
 /**
- * MyCHU 风格分组外部标题：位于卡片上方，克制清晰
+ * 分组外部标题：位于卡片上方，克制清晰
  */
 @Composable
 fun SectionHeading(
@@ -71,7 +71,7 @@ fun SectionHeading(
 }
 
 /**
- * 轻量内联徽章（仿 MyCHU CompactBadge：无硬边框，柔和圆角容器）
+ * 轻量内联徽章（无硬边框，柔和圆角容器）
  */
 @Composable
 fun Badge(
@@ -277,7 +277,7 @@ fun InfoRow(
 }
 
 /**
- * 筛选 Chip 组（仿 MyCHU：无勾选图标、柔和 Tonal 选中态）
+ * 筛选 Chip 组（无勾选图标、柔和 Tonal 选中态）
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -344,7 +344,7 @@ fun FilterChipGroup(
 }
 
 /**
- * 极简空状态（仿 MyCHU AdaptiveStatusState：仅图标 + 短文案）
+ * 极简空状态（仅图标 + 短文案）
  */
 @Composable
 fun EmptyHint(

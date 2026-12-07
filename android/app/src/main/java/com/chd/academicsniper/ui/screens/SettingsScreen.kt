@@ -81,7 +81,7 @@ import com.chd.academicsniper.ui.components.Badge
 import com.chd.academicsniper.ui.components.SectionHeading
 
 /**
- * 设置页（仿 MyCHU AdaptiveSettingsSection：外部标题 + Tonal 分组卡 + 实时生效 + 极简文案）
+ * 设置页（Material 3 外部标题 + Tonal 分组卡 + 实时生效 + 极简文案）
  */
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
@@ -351,7 +351,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
-        // ---------------- 关于（仿 MyCHU 极简落款 + GitHub 检查更新） ----------------
+        // ---------------- 关于（极简落款 + GitHub 检查更新） ----------------
         SettingsSection("关于") {
             Row(
                 modifier = Modifier

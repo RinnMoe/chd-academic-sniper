@@ -50,7 +50,7 @@ import com.chd.academicsniper.ui.components.InfoRow
 import com.chd.academicsniper.ui.components.SectionHeading
 
 /**
- * 学籍档案（仿 MyCHU 极简资料页：无冗余声明横幅与重复操作栏）
+ * 学籍档案（极简资料页：无冗余声明横幅与重复操作栏）
  */
 @Composable
 fun ProfileScreen(vm: AppViewModel) {

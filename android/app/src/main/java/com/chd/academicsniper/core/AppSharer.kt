@@ -12,7 +12,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import java.io.File
 
 /**
- * 应用分享工具（仿 MyCHU 极简分享体验）：
+ * 应用分享工具：
  * 1. 生成 GitHub Releases 最新下载页的离线高清二维码（面对面扫码）；
  * 2. 系统分享纯文本 + 下载链接（微信 / QQ 转发）；
  * 3. 直接分享本机已安装的 APK 安装包（无需同学访问 GitHub 即可直接安装）。

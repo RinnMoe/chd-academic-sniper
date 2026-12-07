@@ -2,7 +2,7 @@ package com.chd.academicsniper.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// MyCHU / 长安大学品牌色系 (M3 HCT 蓝灰体系)
+// 长安大学品牌色系 (Material 3 HCT 蓝灰体系)
 val BrandBlue = Color(0xFF0A5CAD)            // 长安大学品牌深蓝
 val BrandBlueDark = Color(0xFF001E3B)        // 亮色主色容器深海军蓝
 val BrandBlueContainer = Color(0xFFE5EEFF)   // 品牌浅蓝容器
@@ -31,7 +31,7 @@ val BadgeNeutralFg = Color(0xFF43474E)
 val BadgeRedBg = Color(0xFFFFDAD6)
 val BadgeRedFg = Color(0xFF93000A)
 
-// ---- 浅色表面色阶（MyCHU 冷白背景 + 表面色阶分层，替代杂乱边框） ----
+// ---- 浅色表面色阶（冷白背景 + 表面色阶分层，替代杂乱边框） ----
 val LightBackground = Color(0xFFF7F6FA)          // neutral[97]
 val LightSurface = Color(0xFFF7F6FA)             // neutral[97]
 val LightSurfaceContainerLowest = Color(0xFFFFFFFF)
@@ -45,7 +45,7 @@ val LightOnSurfaceVariant = Color(0xFF43474E)    // neutralVariant[30]
 val LightOutline = Color(0xFF74777F)             // neutralVariant[50]
 val LightOutlineVariant = Color(0xFFC4C6CF)      // neutralVariant[80]
 
-// ---- 深色表面色阶（MyCHU 柔和炭灰，不死黑） ----
+// ---- 深色表面色阶（柔和炭灰，不死黑） ----
 val DarkBackground = Color(0xFF181A1C)           // neutral[9]
 val DarkSurface = Color(0xFF181A1C)
 val DarkSurfaceContainerLowest = Color(0xFF0D0E11)

@@ -609,7 +609,7 @@ private fun TicketCard(
 }
 
 /**
- * 出勤归档总览卡片（仿 MyCHU 紧凑数字看板，去掉冗长政策大段文字）
+ * 出勤归档总览卡片（紧凑数字看板，去掉冗长政策大段文字）
  */
 @Composable
 private fun AttendanceSummaryCard(

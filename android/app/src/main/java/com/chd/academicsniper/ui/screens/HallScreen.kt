@@ -138,7 +138,7 @@ fun HallScreen(vm: AppViewModel) {
             LoginBanner(onLogin = { vm.startCampusLogin() })
         }
 
-        // 顶栏搜索 + 同步动作（仿 MyCHU 胶囊搜索框）
+        // 顶栏搜索 + 同步动作（Material 3 胶囊搜索框）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -465,7 +465,7 @@ private fun PaginationBar(vm: AppViewModel) {
 }
 
 /**
- * 活动卡片：仿 MyCHU 零阴影 Tonal 容器，点击卡片直接看详情，底栏精简为单行
+ * 活动卡片：零阴影 Tonal 容器，点击卡片直接看详情，底栏精简为单行
  */
 @Composable
 private fun ActivityCard(
