@@ -41,6 +41,24 @@ class ActivityCache(
         const val BOOTSTRAP_COOLDOWN_MS = 8000L          // 首帧同步失败后的重试冷却
 
         private const val CACHE_FILE = "activity_cache.json"
+
+        /**
+         * 判定某行在选票大厅当前页自动查余票时是否需要拉取详情：
+         * - 从未探测（remainingVotes == null）→ 需要拉取；
+         * - 长期有效（ttlMinutes <= 0）且已有余票 → 复用缓存；
+         * - 有时限（ttlMinutes > 0）→ 超过有效期后重新拉取。
+         */
+        fun needsVotesProbe(
+            remainingVotes: Int?,
+            votesFetchedAt: Long?,
+            ttlMinutes: Int,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (remainingVotes == null) return true
+            if (ttlMinutes <= 0) return false
+            val fetchedAt = votesFetchedAt ?: return true
+            return nowMs - fetchedAt >= ttlMinutes * 60_000L
+        }
     }
 
     class CacheData(
@@ -230,7 +248,10 @@ class ActivityCache(
     /** 抢票成功后使该活动详情与余票缓存失效, 下次同步/刷新重新获取 */
     fun invalidateDetail(id: String) {
         detailCache.remove(id)
-        cache?.activities?.firstOrNull { it.id == id }?.let { it.remainingVotes = null }
+        cache?.activities?.firstOrNull { it.id == id }?.let {
+            it.remainingVotes = null
+            it.votesFetchedAt = null
+        }
     }
 
     /** 用最新详情更新缓存行内余票(不延长列表缓存 TTL) */
@@ -239,6 +260,7 @@ class ActivityCache(
         detail.votes?.let {
             row.remainingVotes = it
             row.json.put("academicVotes", it)
+            row.votesFetchedAt = System.currentTimeMillis()
         }
         detail.ybm?.let { row.json.put("academicYbm", it) }
         if (detail.totalVotes == null && row.totalVotes != null) {
@@ -302,37 +324,58 @@ class ActivityCache(
         return false
     }
 
-    /** 有限并发地为活跃行抓取实时余票详情 */
-    private suspend fun enrichRows(rows: List<Activity>) {
-        if (!config.liveVotes || rows.isEmpty()) return
-        val workers = minOf(DETAIL_BATCH, rows.size)
+    /**
+     * 按需为「选票大厅当前页」批量抓取实时余票（有限并发，尊重长期/有时限缓存策略）。
+     */
+    suspend fun enrichPageVotes(ids: List<String>): Int {
+        if (!config.liveVotes || ids.isEmpty()) return 0
+        val c = cache ?: return 0
+        val rowById = c.activities.associateBy { it.id }
+        val ttlMinutes = config.cacheTtlMinutes
+        val now = System.currentTimeMillis()
+        val targets = ids.distinct().mapNotNull { id ->
+            rowById[id]?.takeIf { row ->
+                needsVotesProbe(row.remainingVotes, row.votesFetchedAt, ttlMinutes, now)
+            }
+        }
+        if (targets.isEmpty()) return 0
+
+        val workers = minOf(DETAIL_BATCH, targets.size)
         var cursor = 0
+        var updated = 0
         val lock = Mutex()
 
-        coroutineScope {
-            repeat(workers) {
-                launch {
-                    while (true) {
-                        val row = lock.withLock {
-                            if (cursor >= rows.size) null else rows[cursor++]
-                        } ?: break
-                        try {
-                            val detail = getDetail(row.id)
-                            val v = detail?.votes
-                            if (v != null) {
-                                row.remainingVotes = v
-                                row.json.put("academicVotes", v)
-                                detail.ybm?.let { y -> row.json.put("academicYbm", y) }
-                            } else {
-                                row.remainingVotes = row.votes ?: 0
+        try {
+            coroutineScope {
+                repeat(workers) {
+                    launch {
+                        while (true) {
+                            val row = lock.withLock {
+                                if (cursor >= targets.size) null else targets[cursor++]
+                            } ?: break
+                            try {
+                                val detail = getDetailFresh(row.id)
+                                val v = detail?.votes
+                                if (v != null) {
+                                    row.remainingVotes = v
+                                    row.votesFetchedAt = System.currentTimeMillis()
+                                    row.json.put("academicVotes", v)
+                                    detail.ybm?.let { y -> row.json.put("academicYbm", y) }
+                                    lock.withLock { updated++ }
+                                }
+                            } catch (_: Exception) {
+                                // 单条失败不影响本页其余场次
                             }
-                        } catch (_: Exception) {
-                            row.remainingVotes = row.votes ?: 0
                         }
                     }
                 }
             }
+        } finally {
+            if (updated > 0) {
+                save()
+            }
         }
+        return updated
     }
 
     /**
@@ -357,17 +400,13 @@ class ActivityCache(
             if (page.rows.isNotEmpty()) {
                 val prev = load()
                 val prevById = prev?.activities?.associateBy { it.id }.orEmpty()
-                for (row in page.rows) row.totalVotes = row.votes ?: 0
-                enrichRows(page.rows.filter { isActiveRow(it) })
                 for (row in page.rows) {
-                    if (row.remainingVotes == null) {
-                        prevById[row.id]?.remainingVotes?.let { oldVotes ->
-                            row.remainingVotes = oldVotes
-                            row.json.put("academicVotes", oldVotes)
-                        }
-                    }
-                    if (!isActiveRow(row) && row.remainingVotes == null) {
-                        row.remainingVotes = 0
+                    row.totalVotes = row.votes ?: 0
+                    val old = prevById[row.id]
+                    if (row.remainingVotes == null && old?.remainingVotes != null) {
+                        row.remainingVotes = old.remainingVotes
+                        row.votesFetchedAt = old.votesFetchedAt
+                        row.json.put("academicVotes", old.remainingVotes)
                     }
                 }
 
@@ -456,16 +495,15 @@ class ActivityCache(
                 if (pageTotal > 0 && seen.size >= pageTotal) break
             }
 
-            // 保留旧缓存中已手动探测到的实时余票，避免全量同步覆盖掉未重新探测的行
+            // 保留旧缓存中已探测到的实时余票，避免全量同步覆盖掉未重新探测的行
             val prevById = load()?.activities?.associateBy { it.id }.orEmpty()
             for (row in all) {
-                if (row.remainingVotes == null) {
-                    prevById[row.id]?.remainingVotes?.let { row.remainingVotes = it }
+                val old = prevById[row.id]
+                if (row.remainingVotes == null && old?.remainingVotes != null) {
+                    row.remainingVotes = old.remainingVotes
+                    row.votesFetchedAt = old.votesFetchedAt
                 }
             }
-
-            // 仅对活跃行抓取实时余票详情
-            enrichRows(all.filter { isActiveRow(it) })
 
             // 网络中断等情况下, 用旧缓存补齐本次未能拉取的历史行
             load()?.activities?.let { prev ->
@@ -542,15 +580,8 @@ class ActivityCache(
             notifyView()
         }
 
-        // 首屏秒出后，后台静默探测第一页活跃行余票 + 自动全量同步补全
+        // 首屏秒出后，后台静默全量同步补全（余票交由选票大厅当前页按需自动获取）
         scope.launch {
-            val c = cache?.activities.orEmpty()
-            if (c.isNotEmpty()) {
-                runCatching {
-                    enrichRows(c.filter { isActiveRow(it) })
-                    save()
-                }
-            }
             runCatching { sync() }
         }
         return getView()

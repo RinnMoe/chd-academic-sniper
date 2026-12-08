@@ -124,6 +124,13 @@ fun HallScreen(vm: AppViewModel) {
         runCatching { gridState.scrollToItem(0) }
     }
 
+    val currentPageIds = vm.pageItems.map { it.id }
+    LaunchedEffect(vm.liveVotes, vm.syncing, vm.profile?.id, currentPageIds) {
+        if (vm.liveVotes && !vm.syncing && currentPageIds.isNotEmpty()) {
+            vm.probeCurrentPageVotes(currentPageIds)
+        }
+    }
+
     val activeFilterCount = listOf(
         vm.categoryFilter.isNotEmpty(),
         vm.campusFilter != "全部",

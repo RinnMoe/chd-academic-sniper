@@ -103,7 +103,6 @@ fun SettingsScreen(vm: AppViewModel) {
     var concurrency by remember { mutableStateOf(cfg.concurrency.toFloat()) }
     var cachePermanent by remember { mutableStateOf(cfg.cacheTtlMinutes <= 0) }
     var cacheTtl by remember { mutableStateOf(cfg.lastTimedCacheTtlMinutes.toFloat()) }
-    var liveVotes by remember { mutableStateOf(cfg.liveVotes) }
     var webhook by remember { mutableStateOf(cfg.webhookUrl) }
     var baseUrl by remember { mutableStateOf(cfg.baseUrl) }
     var keepAwake by remember { mutableStateOf(cfg.keepScreenOnWhileSniping) }
@@ -273,7 +272,6 @@ fun SettingsScreen(vm: AppViewModel) {
         SettingsSection("通用") {
             SwitchRow(
                 label = "缓存长期有效",
-                desc = if (cachePermanent) "关闭后可设过期时长" else "超过 ${cacheTtl.toInt()} 分钟后自动刷新",
                 checked = cachePermanent,
                 onCheckedChange = { permanent ->
                     cachePermanent = permanent
@@ -297,15 +295,15 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingsActionRow(
                 icon = Icons.Outlined.DeleteSweep,
                 title = "清除活动与余票缓存",
-                trailingText = if (vm.activities.isNotEmpty()) "${vm.activities.size} 场" else "空",
+                trailingText = if (vm.activities.isNotEmpty()) "${vm.activities.size} 场" else null,
                 showChevron = false,
                 onClick = { vm.clearActivityCache() }
             )
             SettingsDivider()
             SwitchRow(
                 label = "自动查余票",
-                checked = liveVotes,
-                onCheckedChange = { liveVotes = it; cfg.liveVotes = it }
+                checked = vm.liveVotes,
+                onCheckedChange = { vm.updateLiveVotes(it) }
             )
             SettingsDivider()
             SwitchRow(
@@ -322,7 +320,6 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingsDivider()
             SwitchRow(
                 label = "联调模式",
-                desc = "旧活动入队待命，手动触发测试",
                 checked = allowGrabAfterDeadline,
                 onCheckedChange = {
                     allowGrabAfterDeadline = it

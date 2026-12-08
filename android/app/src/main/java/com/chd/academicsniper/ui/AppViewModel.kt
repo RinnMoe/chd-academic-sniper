@@ -30,6 +30,7 @@ import com.chd.academicsniper.core.searchHaystack
 import com.chd.academicsniper.core.status
 import com.chd.academicsniper.core.votesCapacity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -189,6 +190,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun updateAllowGrabAfterDeadline(enabled: Boolean) {
         container.config.allowGrabAfterDeadline = enabled
         allowGrabAfterDeadline = enabled      // 触发重组, 卡片按钮立即更新
+    }
+
+    /** 自动查余票开关的可观察状态（选票大厅当前页按需触发） */
+    var liveVotes by mutableStateOf(container.config.liveVotes)
+        private set
+
+    fun updateLiveVotes(enabled: Boolean) {
+        container.config.liveVotes = enabled
+        liveVotes = enabled
+    }
+
+    private var pageVotesJob: Job? = null
+
+    /** 选票大厅切页/筛选后，按需获取当前页活动的实时余票 */
+    fun probeCurrentPageVotes(ids: List<String>) {
+        pageVotesJob?.cancel()
+        if (!liveVotes || ids.isEmpty() || profile == null) return
+        pageVotesJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(180)
+            runCatching { container.activityCache.enrichPageVotes(ids) }
+        }
     }
 
     // ---------------- 后台静默活动巡检状态 ----------------
@@ -581,7 +603,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             toast = outcome.error
                 ?: outcome.rejected.firstOrNull()?.let { "部分未入队：${it.reason}" }
                 ?: if (outcome.standbyCount > 0 && outcome.standbyCount == outcome.started.size) {
-                    "已加入抢票队列（待命测试，请前往抢票页手动触发）"
+                    "已加入测试队列"
                 } else {
                     "已锁定 ${outcome.started.size} 场活动，倒计时已启动"
                 }

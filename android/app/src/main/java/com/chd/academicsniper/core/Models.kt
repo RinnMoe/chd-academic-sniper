@@ -92,6 +92,13 @@ class Activity(val json: JSONObject) {
             if (value == null) json.remove("remainingVotes") else json.put("remainingVotes", value)
         }
 
+    /** 最近一次探测实时余票的时间戳(ms) */
+    var votesFetchedAt: Long?
+        get() = json.longOrNull("votesFetchedAt")
+        set(value) {
+            if (value == null) json.remove("votesFetchedAt") else json.put("votesFetchedAt", value)
+        }
+
     /** 同步时刻的配额快照, 用于拿不到实时余票时兜底 */
     var totalVotes: Int?
         get() = json.intOrNull("totalVotes")

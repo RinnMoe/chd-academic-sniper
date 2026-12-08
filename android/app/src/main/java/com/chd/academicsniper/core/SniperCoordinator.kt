@@ -148,7 +148,7 @@ class SniperCoordinator(
                     startedAt = System.currentTimeMillis(),
                     isManualTest = true,
                     phase = SniperTask.Phase.Standby,
-                    lastMessage = "联调待命：请选择「单次测试」或「反复测试」",
+                    lastMessage = "",
                     remainingMs = 0L
                 )
                 tasks[id] = RunningTask(snapshot, detail, profile)
@@ -197,7 +197,7 @@ class SniperCoordinator(
         running.snapshot.attempts = 0
         running.snapshot.success = false
         running.snapshot.phase = SniperTask.Phase.Firing
-        running.snapshot.lastMessage = "已触发反复测试…"
+        running.snapshot.lastMessage = ""
         launchEngineForTask(running, removeOnFinish = false)
         onTasksChanged?.invoke()
         return true
@@ -212,7 +212,7 @@ class SniperCoordinator(
         running.job = null
         if (running.snapshot.isManualTest) {
             running.snapshot.phase = SniperTask.Phase.Standby
-            running.snapshot.lastMessage = "已停止反复测试，可重新触发"
+            running.snapshot.lastMessage = ""
         }
         if (!hasRunningTasks) {
             timeSync.unlock()

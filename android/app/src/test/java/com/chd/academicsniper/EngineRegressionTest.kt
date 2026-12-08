@@ -1948,6 +1948,16 @@ class EngineRegressionTest {
         val cacheSrc = findUp("android/app/src/main/java/com/chd/academicsniper/core/ActivityCache.kt")!!
             .readText(Charsets.UTF_8)
         assertTrue("ActivityCache 必须支持手动 clearAll()", cacheSrc.contains("fun clearAll()"))
+        assertTrue("ActivityCache 必须支持当前页按需查余票 enrichPageVotes", cacheSrc.contains("suspend fun enrichPageVotes("))
+        val hallSrc = findUp("android/app/src/main/java/com/chd/academicsniper/ui/screens/HallScreen.kt")!!
+            .readText(Charsets.UTF_8)
+        assertTrue("选票大厅切页时必须触发当前页自动查余票", hallSrc.contains("vm.probeCurrentPageVotes(currentPageIds)"))
+
+        assertTrue("未探测行必须触发拉取", com.chd.academicsniper.core.ActivityCache.needsVotesProbe(null, null, 0, now))
+        assertFalse("长期有效模式已有缓存时不再重复拉取", com.chd.academicsniper.core.ActivityCache.needsVotesProbe(5, now - 3600_000L, 0, now))
+        assertFalse("有时限模式未过期时不重复拉取", com.chd.academicsniper.core.ActivityCache.needsVotesProbe(5, now - 60_000L, 10, now))
+        assertTrue("有时限模式过期后需重新拉取", com.chd.academicsniper.core.ActivityCache.needsVotesProbe(5, now - 11 * 60_000L, 10, now))
+
         val settingsSrc = findUp("android/app/src/main/java/com/chd/academicsniper/ui/screens/SettingsScreen.kt")!!
             .readText(Charsets.UTF_8)
         assertTrue("设置页需提供长期有效开关", settingsSrc.contains("label = \"缓存长期有效\""))
