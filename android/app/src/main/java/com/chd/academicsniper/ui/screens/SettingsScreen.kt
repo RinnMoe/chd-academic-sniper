@@ -12,9 +12,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,11 +32,13 @@ import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Login
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SwitchAccount
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +57,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -96,6 +101,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val clipboard = LocalClipboardManager.current
     var showBatteryGuideDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
+    var showAccountSwitchDialog by remember { mutableStateOf(false) }
 
     var advanceMs by remember { mutableStateOf(cfg.advanceMs.toFloat()) }
     var intervalMs by remember { mutableStateOf(cfg.intervalMs.toFloat()) }
@@ -119,20 +125,78 @@ fun SettingsScreen(vm: AppViewModel) {
 
         // ---------------- 账号 ----------------
         SettingsSection("账号") {
+            val activeProfile = vm.profile
+            val loggedIn = activeProfile != null || cfg.hasToken
             SettingsActionRow(
                 icon = Icons.Outlined.AccountCircle,
-                title = if (cfg.hasToken) "已登录" else "未登录",
-                trailingText = cfg.lastLoginId.ifEmpty { null },
+                title = activeProfile?.name?.ifBlank { null } ?: if (loggedIn) "已登录" else "未登录",
+                trailingText = activeProfile?.xh?.ifBlank { null } ?: cfg.lastLoginId.ifEmpty { null },
                 showChevron = false,
                 onClick = null
             )
             SettingsDivider()
-            SettingsActionRow(
-                icon = Icons.Outlined.Login,
-                title = if (cfg.hasToken) "重新登录" else "校园登录",
-                onClick = { vm.startCampusLogin() }
-            )
-            if (cfg.hasToken) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { vm.startCampusLogin(prefillLastId = loggedIn) }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Login,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (loggedIn) "重新登录" else "校园登录",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                VerticalDivider(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { showAccountSwitchDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SwitchAccount,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "切换账号",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            if (loggedIn) {
                 SettingsDivider()
                 SettingsActionRow(
                     icon = Icons.Outlined.Logout,
@@ -437,6 +501,110 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         Spacer(Modifier.height(12.dp))
+    }
+
+    if (showAccountSwitchDialog) {
+        val activeId = vm.currentAccountId()
+        val accounts = vm.savedAccounts
+        AlertDialog(
+            onDismissRequest = { showAccountSwitchDialog = false },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("切换账号", fontWeight = FontWeight.Bold) },
+            text = {
+                if (accounts.isEmpty()) {
+                    Text(
+                        text = "暂无已保存账号",
+                        fontSize = 13.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        accounts.forEach { acc ->
+                            val isActive = acc.accountId == activeId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isActive) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh
+                                    )
+                                    .clickable {
+                                        showAccountSwitchDialog = false
+                                        vm.switchAccount(acc)
+                                    }
+                                    .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = acc.name,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = acc.accountId,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (isActive) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = "当前账号",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier
+                                            .padding(end = 8.dp)
+                                            .size(20.dp)
+                                    )
+                                } else {
+                                    IconButton(
+                                        onClick = { vm.removeSavedAccount(acc.accountId) },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = "移除账号",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAccountSwitchDialog = false
+                        vm.startCampusLogin(prefillLastId = false)
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("添加账号")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAccountSwitchDialog = false }) {
+                    Text("关闭")
+                }
+            }
+        )
     }
 
     if (showShareDialog) {

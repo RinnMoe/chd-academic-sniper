@@ -95,7 +95,7 @@ import com.chd.academicsniper.ui.theme.BadgePracticeFg
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TicketsScreen(vm: AppViewModel) {
-    LaunchedEffect(Unit) {
+    LaunchedEffect(vm.profile?.id, vm.profile?.xh) {
         vm.loadTickets()
     }
 

@@ -33,6 +33,11 @@ class AuthManager(
         prefs.edit { putString("profile", p.json.toString()) }
     }
 
+    /** 切换账号时同步更新当前活动档案缓存 */
+    fun setActiveProfile(p: UserProfile) {
+        cacheProfile(p)
+    }
+
     /**
      * 校验 Token 并拉取学生档案。
      * @param token 传入则先写入(用于"粘贴新 Token"的场景); 不传则用当前已保存的 Token

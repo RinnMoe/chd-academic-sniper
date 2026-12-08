@@ -11,11 +11,13 @@ import com.chd.academicsniper.BuildConfig
 import com.chd.academicsniper.SniperApp
 import com.chd.academicsniper.SniperService
 import com.chd.academicsniper.ActivityWatcherService
+import com.chd.academicsniper.core.AccountStore
 import com.chd.academicsniper.core.Activity
 import com.chd.academicsniper.core.AppUpdater
 import com.chd.academicsniper.core.Classification
 import com.chd.academicsniper.core.CustomAttendanceStore
 import com.chd.academicsniper.core.RegistrationService
+import com.chd.academicsniper.core.SavedAccount
 import com.chd.academicsniper.core.SniperEvent
 import com.chd.academicsniper.core.SniperResult
 import com.chd.academicsniper.core.SniperTask
@@ -125,6 +127,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------------- 学生与票夹 ----------------
 
+    val accountStore = AccountStore(application)
+    var savedAccounts by mutableStateOf<List<SavedAccount>>(emptyList())
+        private set
+
     var profile by mutableStateOf<UserProfile?>(null)
         private set
     var authError by mutableStateOf<String?>(null)
@@ -135,6 +141,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var ticketsError by mutableStateOf<String?>(null)
         private set
+
+    fun currentAccountId(): String? =
+        profile?.let { AccountStore.accountKeyOf(it).ifEmpty { null } }
 
     // ---------------- 官方出勤归档 (我参加的) 与个人自主登记 ----------------
 
@@ -380,6 +389,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         profile = container.auth.getProfile()
+        savedAccounts = accountStore.loadAll()
+        profile?.let { p ->
+            if (container.api.token.isNotEmpty()) {
+                savedAccounts = accountStore.upsert(p, container.api.token)
+            }
+        }
 
         // 持续观察活动缓存的实时状态流(首帧秒开、后台逐页增量同步、完成存盘均实时驱动 UI 刷新)
         viewModelScope.launch {
@@ -551,9 +566,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             authError = null
             val res = container.auth.verifyAndFetchUser(token)
-            if (res.valid) {
-                profile = res.profile
-                toast = "Token 校验通过，欢迎 ${res.profile?.name.orEmpty()}"
+            if (res.valid && res.profile != null) {
+                val p = res.profile
+                profile = p
+                val accId = AccountStore.accountKeyOf(p)
+                if (accId.isNotEmpty()) {
+                    container.config.lastLoginId = accId
+                }
+                savedAccounts = accountStore.upsert(p, container.api.token)
+                tickets = emptyList()
+                attendanceRecords = emptyList()
+                attendanceStats = null
+                customAttendanceRecords = emptyList()
+                toast = "已登录 ${p.name}"
+                loadTickets()
                 loadActivities(force = true)
             } else {
                 authError = res.error
@@ -564,21 +590,75 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * 打开校园统一认证登录(WebView 里输学号+密码)。
-     * 登录成功后由 LoginBus 通知回来, 这里不需要等待结果。
+     * 登录前自动清理 WebView Cookie/Storage，确保切换账号不会沿用旧 Token。
      */
-    fun startCampusLogin() {
+    fun startCampusLogin(prefillLastId: Boolean = false) {
         val ctx = getApplication<Application>()
         ctx.startActivity(
             android.content.Intent(ctx, com.chd.academicsniper.TokenLoginActivity::class.java)
+                .putExtra(com.chd.academicsniper.TokenLoginActivity.EXTRA_PREFILL_LAST_ID, prefillLastId)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
 
+    /** 在已保存的多个账号之间切换 */
+    fun switchAccount(account: SavedAccount) {
+        if (currentAccountId() == account.accountId) return
+        if (coordinator.hasRunningTasks) {
+            coordinator.stopAll()
+            refreshTasks()
+        }
+        container.api.setToken(account.token)
+        container.config.lastLoginId = account.accountId
+        val cachedProfile = runCatching {
+            if (account.profileJson.isNotBlank()) UserProfile(org.json.JSONObject(account.profileJson)) else null
+        }.getOrNull()
+        if (cachedProfile != null) {
+            container.auth.setActiveProfile(cachedProfile)
+            profile = cachedProfile
+        } else {
+            profile = null
+        }
+        tickets = emptyList()
+        attendanceRecords = emptyList()
+        attendanceStats = null
+        customAttendanceRecords = emptyList()
+
+        viewModelScope.launch {
+            authError = null
+            val res = container.auth.verifyAndFetchUser(account.token)
+            if (res.valid && res.profile != null) {
+                profile = res.profile
+                savedAccounts = accountStore.upsert(res.profile, account.token)
+                toast = "已切换至 ${res.profile.name}"
+                loadTickets()
+                loadActivities(force = true)
+            } else {
+                authError = res.error
+                toast = "${account.name} 凭证已过期，请重新登录"
+                loadTickets()
+            }
+        }
+    }
+
+    /** 从本地多账号列表中移除指定账号 */
+    fun removeSavedAccount(accountId: String) {
+        savedAccounts = accountStore.remove(accountId)
+    }
+
     fun logout() {
+        if (coordinator.hasRunningTasks) {
+            coordinator.stopAll()
+            refreshTasks()
+        }
         container.auth.logout()
+        com.chd.academicsniper.TokenLoginActivity.clearWebSession()
         profile = null
         tickets = emptyList()
-        toast = "已退出登录（本机 Token 已清除）"
+        attendanceRecords = emptyList()
+        attendanceStats = null
+        customAttendanceRecords = emptyList()
+        toast = "已退出登录"
     }
 
     /** 从剪贴板/分享文本里导入 Token */
@@ -712,11 +792,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadTickets() {
         viewModelScope.launch {
+            val accountId = currentAccountId()
+            if (accountId == null) {
+                tickets = emptyList()
+                customAttendanceRecords = emptyList()
+                attendanceRecords = emptyList()
+                attendanceStats = null
+                ticketsLoading = false
+                return@launch
+            }
             ticketsLoading = true
             ticketsError = null
-            // 关键: 先同步拉取官方出勤归档库数据与本地自建记录, 确保最新归档底单已就绪
+            // 关键: 先同步拉取官方出勤归档库数据与当前账号自建记录, 确保最新归档底单已就绪
             try {
-                val custom = withContext(Dispatchers.IO) { customAttendanceStore.load() }
+                val custom = withContext(Dispatchers.IO) { customAttendanceStore.load(accountId) }
                 customAttendanceRecords = custom
                 val (stats, records) = withContext(Dispatchers.IO) { container.registration.myAttendance() }
                 val mergedTotal = stats.totalAttended + custom.size
@@ -725,12 +814,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: Exception) {
                 // 出勤库即使偶发网络异常, 也不阻断票夹列表
                 try {
-                    val custom = withContext(Dispatchers.IO) { customAttendanceStore.load() }
+                    val custom = withContext(Dispatchers.IO) { customAttendanceStore.load(accountId) }
                     customAttendanceRecords = custom
-                    if (custom.isNotEmpty() && attendanceRecords.isEmpty()) {
-                        attendanceRecords = custom
-                        attendanceStats = RegistrationService.AttendanceStats(custom.size, emptyList())
-                    }
+                    attendanceRecords = custom
+                    attendanceStats = RegistrationService.AttendanceStats(custom.size, emptyList())
                 } catch (_: Exception) {}
             }
             try {
@@ -742,13 +829,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 读取官方个人出勤归档库 (我参加的) 并合并本地自建出勤记录 */
+    /** 读取官方个人出勤归档库 (我参加的) 并合并当前账号自建出勤记录 */
     fun loadAttendance() {
         viewModelScope.launch {
+            val accountId = currentAccountId()
+            if (accountId == null) {
+                customAttendanceRecords = emptyList()
+                attendanceRecords = emptyList()
+                attendanceStats = null
+                attendanceLoading = false
+                return@launch
+            }
             attendanceLoading = true
             attendanceError = null
             try {
-                val custom = withContext(Dispatchers.IO) { customAttendanceStore.load() }
+                val custom = withContext(Dispatchers.IO) { customAttendanceStore.load(accountId) }
                 customAttendanceRecords = custom
                 val (stats, records) = withContext(Dispatchers.IO) { container.registration.myAttendance() }
                 val mergedTotal = stats.totalAttended + custom.size
@@ -756,12 +851,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 attendanceRecords = custom + records
             } catch (e: Exception) {
                 attendanceError = e.message
-                val custom = runCatching { withContext(Dispatchers.IO) { customAttendanceStore.load() } }.getOrDefault(emptyList())
+                val custom = runCatching { withContext(Dispatchers.IO) { customAttendanceStore.load(accountId) } }.getOrDefault(emptyList())
                 customAttendanceRecords = custom
-                if (custom.isNotEmpty()) {
-                    attendanceRecords = custom
-                    attendanceStats = RegistrationService.AttendanceStats(custom.size, emptyList())
-                }
+                attendanceRecords = custom
+                attendanceStats = RegistrationService.AttendanceStats(custom.size, emptyList())
             }
             attendanceLoading = false
         }
@@ -778,6 +871,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         address: String? = null,
         remarks: String? = null
     ) {
+        val accountId = currentAccountId()
+        if (accountId == null) {
+            toast = "请先登录账号"
+            return
+        }
         viewModelScope.launch {
             val record = RegistrationService.AttendanceRecord(
                 id = "custom_" + System.currentTimeMillis() + "_" + (1000..9999).random(),
@@ -794,7 +892,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 academicAddress = address?.trim()?.ifBlank { null }
             )
             withContext(Dispatchers.IO) {
-                customAttendanceStore.add(record)
+                customAttendanceStore.add(record, accountId)
             }
             toast = "自主登记成功"
             loadAttendance()
@@ -813,6 +911,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         address: String? = null,
         remarks: String? = null
     ) {
+        val accountId = currentAccountId() ?: return
         viewModelScope.launch {
             val record = RegistrationService.AttendanceRecord(
                 id = id,
@@ -829,7 +928,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 academicAddress = address?.trim()?.ifBlank { null }
             )
             withContext(Dispatchers.IO) {
-                customAttendanceStore.update(record)
+                customAttendanceStore.update(record, accountId)
             }
             toast = "活动信息已更新"
             loadAttendance()
@@ -838,9 +937,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 删除个人自主登记的出勤记录（仅限自建记录，官方归档不可删除） */
     fun deleteCustomAttendance(id: String) {
+        val accountId = currentAccountId() ?: return
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                customAttendanceStore.delete(id)
+                customAttendanceStore.delete(id, accountId)
             }
             toast = "自建记录已删除"
             loadAttendance()

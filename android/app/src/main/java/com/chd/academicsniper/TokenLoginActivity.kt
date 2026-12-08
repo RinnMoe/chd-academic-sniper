@@ -5,9 +5,11 @@ import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -44,11 +46,29 @@ class TokenLoginActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "TokenLogin"
+        const val EXTRA_PREFILL_LAST_ID = "prefill_last_id"
 
         /** 活动系统入口: 会 302 到统一认证 */
         private const val ACTIVITY_LOGIN = "https://xshd.chd.edu.cn/teunk/index/login"
         private const val HOST_ACTIVITY = "xshd.chd.edu.cn"
         private const val HOST_IDP = "ids.chd.edu.cn"
+
+        /**
+         * 彻底清理 WebView 的 CAS Cookie 与 localStorage，
+         * 防止退出登录或切换账号后重新打开登录页直接沿用旧账号的登录态/Token。
+         */
+        fun clearWebSession(onCleared: (() -> Unit)? = null) {
+            runCatching { WebStorage.getInstance().deleteAllData() }
+            runCatching {
+                val cm = CookieManager.getInstance()
+                cm.removeAllCookies {
+                    runCatching { cm.flush() }
+                    onCleared?.invoke()
+                }
+            }.onFailure {
+                onCleared?.invoke()
+            }
+        }
 
         /**
          * 抓取 Token 的注入脚本。
@@ -105,7 +125,8 @@ class TokenLoginActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val container = (application as SniperApp).container
-        savedId = container.config.lastLoginId
+        val prefillLastId = intent.getBooleanExtra(EXTRA_PREFILL_LAST_ID, false)
+        savedId = if (prefillLastId) container.config.lastLoginId else ""
 
         webView = WebView(this)
         with(webView.settings) {
@@ -188,7 +209,17 @@ class TokenLoginActivity : ComponentActivity() {
         if (savedId.isNotEmpty()) {
             hint.text = "已自动填入学号 $savedId，请输入密码完成登录"
         }
-        webView.loadUrl(ACTIVITY_LOGIN)
+        // 打开登录页前强制清空旧 Cookie / localStorage / 表单缓存，确保不会直接复用到上一个账号的 Token
+        webView.clearCache(true)
+        webView.clearHistory()
+        webView.clearFormData()
+        clearWebSession {
+            webView.post {
+                if (!isFinishing && !isDestroyed) {
+                    webView.loadUrl(ACTIVITY_LOGIN)
+                }
+            }
+        }
     }
 
     private inner class Bridge {

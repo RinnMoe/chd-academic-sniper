@@ -6,19 +6,46 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * 个人自主登记出勤记录的本地持久化存储。
+ * 个人自主登记出勤记录的本地持久化存储（按账号独立隔离）。
  *
- * 对应桌面版 custom_attendance.json。
- * 存储于应用私有文件目录，保证脱机可用、应用重启不丢失。
+ * 每个学号独立保存在 `custom_attendance_<accountId>.json`，切换账号后互不串号；
+ * 首次加载时若检测到旧版全局 `custom_attendance.json`，自动一次性迁移归属到当前登录账号。
  */
-class CustomAttendanceStore(private val context: Context) {
+class CustomAttendanceStore(private val baseDir: File) {
 
-    private val file: File
-        get() = File(context.filesDir, "custom_attendance.json")
+    constructor(context: Context) : this(context.filesDir)
+
+    companion object {
+        private const val LEGACY_FILE_NAME = "custom_attendance.json"
+
+        fun sanitizeAccountKey(accountId: String?): String =
+            accountId.orEmpty().trim().replace(Regex("""[^a-zA-Z0-9_-]"""), "_")
+
+        fun fileNameFor(accountId: String?): String {
+            val key = sanitizeAccountKey(accountId)
+            return if (key.isEmpty()) LEGACY_FILE_NAME else "custom_attendance_$key.json"
+        }
+    }
+
+    private fun resolveFile(accountId: String?): File? {
+        val key = sanitizeAccountKey(accountId)
+        if (key.isEmpty()) return null
+        val target = File(baseDir, fileNameFor(key))
+        val legacy = File(baseDir, LEGACY_FILE_NAME)
+        if (!target.exists() && legacy.exists()) {
+            runCatching {
+                if (!legacy.renameTo(target)) {
+                    legacy.copyTo(target, overwrite = true)
+                    legacy.delete()
+                }
+            }
+        }
+        return target
+    }
 
     @Synchronized
-    fun load(): List<RegistrationService.AttendanceRecord> {
-        val f = file
+    fun load(accountId: String?): List<RegistrationService.AttendanceRecord> {
+        val f = resolveFile(accountId) ?: return emptyList()
         if (!f.exists()) return emptyList()
         return try {
             val text = f.readText()
@@ -50,7 +77,8 @@ class CustomAttendanceStore(private val context: Context) {
     }
 
     @Synchronized
-    fun save(records: List<RegistrationService.AttendanceRecord>) {
+    fun save(records: List<RegistrationService.AttendanceRecord>, accountId: String?) {
+        val target = resolveFile(accountId) ?: return
         val arr = JSONArray()
         records.forEach { r ->
             val obj = JSONObject().apply {
@@ -70,35 +98,38 @@ class CustomAttendanceStore(private val context: Context) {
             arr.put(obj)
         }
         try {
-            val tmp = File(context.filesDir, "custom_attendance.json.tmp")
+            val tmp = File(baseDir, "${target.name}.tmp")
             tmp.writeText(arr.toString(2))
-            tmp.renameTo(file)
+            if (!tmp.renameTo(target)) {
+                target.writeText(arr.toString(2))
+                tmp.delete()
+            }
         } catch (_: Exception) {
             try {
-                file.writeText(arr.toString(2))
+                target.writeText(arr.toString(2))
             } catch (_: Exception) {}
         }
     }
 
     @Synchronized
-    fun add(record: RegistrationService.AttendanceRecord): List<RegistrationService.AttendanceRecord> {
-        val current = load().toMutableList()
+    fun add(record: RegistrationService.AttendanceRecord, accountId: String?): List<RegistrationService.AttendanceRecord> {
+        val current = load(accountId).toMutableList()
         current.add(0, record.copy(isCustom = true))
-        save(current)
+        save(current, accountId)
         return current
     }
 
     @Synchronized
-    fun update(record: RegistrationService.AttendanceRecord): List<RegistrationService.AttendanceRecord> {
-        val current = load().map { if (it.id == record.id) record.copy(isCustom = true) else it }
-        save(current)
+    fun update(record: RegistrationService.AttendanceRecord, accountId: String?): List<RegistrationService.AttendanceRecord> {
+        val current = load(accountId).map { if (it.id == record.id) record.copy(isCustom = true) else it }
+        save(current, accountId)
         return current
     }
 
     @Synchronized
-    fun delete(id: String): List<RegistrationService.AttendanceRecord> {
-        val current = load().filter { it.id != id }
-        save(current)
+    fun delete(id: String, accountId: String?): List<RegistrationService.AttendanceRecord> {
+        val current = load(accountId).filter { it.id != id }
+        save(current, accountId)
         return current
     }
 }

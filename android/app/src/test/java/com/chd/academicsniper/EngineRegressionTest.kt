@@ -1988,6 +1988,80 @@ class EngineRegressionTest {
         }
     }
 
+    @Test
+    fun testMultiAccountSwitchingAndCustomAttendanceIsolation() {
+        // 1. AccountStore 多账号序列化、覆盖更新与移除
+        val a1 = com.chd.academicsniper.core.SavedAccount("2026000001", "同学甲", "jwt_1", "{\"xh\":\"2026000001\",\"xm\":\"同学甲\"}", 1000L)
+        val a2 = com.chd.academicsniper.core.SavedAccount("2026000002", "同学乙", "jwt_2", "{\"xh\":\"2026000002\",\"xm\":\"同学乙\"}", 2000L)
+        val list1 = com.chd.academicsniper.core.AccountStore.upsertList(emptyList(), a1)
+        val list2 = com.chd.academicsniper.core.AccountStore.upsertList(list1, a2)
+        val restored = com.chd.academicsniper.core.AccountStore.deserialize(
+            com.chd.academicsniper.core.AccountStore.serialize(list2)
+        )
+        assertEquals("应保留 2 个账号", 2, restored.size)
+        assertEquals("最近更新的账号排在最前", "2026000002", restored[0].accountId)
+        val afterRemove = com.chd.academicsniper.core.AccountStore.removeFromList(restored, "2026000001")
+        assertEquals(1, afterRemove.size)
+        assertEquals("2026000002", afterRemove[0].accountId)
+
+        // 2. 自添加活动按账号严格隔离 + 旧版单文件一次性迁移
+        val tmpDir = kotlin.io.path.createTempDirectory("custom-att-isolation").toFile()
+        try {
+            val store = com.chd.academicsniper.core.CustomAttendanceStore(tmpDir)
+            // 模拟旧版本遗留的全局 custom_attendance.json
+            File(tmpDir, "custom_attendance.json").writeText(
+                """[{"id":"legacy_1","academicName":"旧版自添加讲座","academicType":"院级讲座","isCustom":true}]"""
+            )
+            // 账号 A 首次加载应无缝继承旧记录
+            val aBefore = store.load("2026000001")
+            assertEquals("账号 A 应继承旧版记录", 1, aBefore.size)
+            assertEquals("legacy_1", aBefore[0].id)
+
+            // 切换到账号 B 后，绝不能看到账号 A 的自添加活动
+            val bBefore = store.load("2026000002")
+            assertEquals("★回归: 切换到账号 B 后不得串显账号 A 的自添加活动", 0, bBefore.size)
+
+            // 账号 B 新增自添加活动后，两边各自独立
+            store.add(
+                RegistrationService.AttendanceRecord(
+                    id = "custom_b_1",
+                    academicName = "账号B专属活动",
+                    academicType = "校级讲座",
+                    academicTheme = null,
+                    academicCode = null,
+                    startTime = null,
+                    endTime = null,
+                    remarks = null,
+                    isCustom = true
+                ),
+                "2026000002"
+            )
+            assertEquals(1, store.load("2026000001").size)
+            assertEquals("legacy_1", store.load("2026000001")[0].id)
+            assertEquals(1, store.load("2026000002").size)
+            assertEquals("custom_b_1", store.load("2026000002")[0].id)
+            assertEquals("未登录态返回空列表", 0, store.load(null).size)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+
+        // 3. 登录清理 Cookie/WebStorage 与设置页分块切换入口守卫
+        val loginSrc = findUp("android/app/src/main/java/com/chd/academicsniper/TokenLoginActivity.kt")!!
+            .readText(Charsets.UTF_8)
+        assertTrue("TokenLoginActivity 必须清理 Cookie 防止退出后沿用旧 Token", loginSrc.contains("removeAllCookies"))
+        assertTrue("TokenLoginActivity 必须清理 WebStorage", loginSrc.contains("WebStorage.getInstance().deleteAllData()"))
+
+        val vmSrc = findUp("android/app/src/main/java/com/chd/academicsniper/ui/AppViewModel.kt")!!
+            .readText(Charsets.UTF_8)
+        assertTrue("退出登录必须清理 WebView 会话", vmSrc.contains("TokenLoginActivity.clearWebSession()"))
+        assertTrue("ViewModel 必须支持 switchAccount", vmSrc.contains("fun switchAccount("))
+
+        val settingsSrc = findUp("android/app/src/main/java/com/chd/academicsniper/ui/screens/SettingsScreen.kt")!!
+            .readText(Charsets.UTF_8)
+        assertTrue("设置页登录行需分块展示切换账号入口", settingsSrc.contains("text = \"切换账号\"") && settingsSrc.contains("VerticalDivider("))
+        assertTrue("切换账号弹窗需支持添加账号", settingsSrc.contains("Text(\"添加账号\")"))
+    }
+
 /** 从测试工作目录(android/app)逐级向上找源码文件, 兼容在不同目录下执行 Gradle */
     private fun findUp(relPath: String): File? {
         val normalized = relPath.replace('/', File.separatorChar)
