@@ -9,13 +9,14 @@ data class SniperTask(
     val ticketStart: String?,
     val ticketEnd: String?,
     val startedAt: Long,
+    val isManualTest: Boolean = false,
     @Volatile var phase: Phase = Phase.Countdown,
     @Volatile var lastMessage: String = "",
     @Volatile var attempts: Int = 0,
     @Volatile var remainingMs: Long = 0L,
     @Volatile var success: Boolean = false
 ) {
-    enum class Phase { Countdown, Firing, Retrying, Success, Failed, Stopped }
+    enum class Phase { Standby, Countdown, Firing, Retrying, Success, Failed, Stopped }
 }
 
 /**

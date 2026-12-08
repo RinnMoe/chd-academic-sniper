@@ -1918,6 +1918,66 @@ class EngineRegressionTest {
         )
     }
 
+    @Test
+    fun testManualTestStandbyAndForegroundNoticeAndCacheAndMirrors() {
+        val now = System.currentTimeMillis()
+        val pastAct = act(ticketStartMs = now - 3600_000L, ticketEndMs = now - 1800_000L)
+        val futureAct = act(ticketStartMs = now + 3600_000L, ticketEndMs = now + 7200_000L)
+
+        // 1. 联调模式下，开始时间在当前之前的旧活动入队应进入待命，不直接开火
+        assertTrue(
+            "联调模式 + 旧活动必须进入 Standby 待命",
+            com.chd.academicsniper.core.SniperCoordinator.shouldHoldInStandby(pastAct, allowGrabAfterDeadline = true, nowMs = now)
+        )
+        assertFalse(
+            "联调模式 + 未来活动仍应正常倒计时",
+            com.chd.academicsniper.core.SniperCoordinator.shouldHoldInStandby(futureAct, allowGrabAfterDeadline = true, nowMs = now)
+        )
+        assertFalse(
+            "关闭联调模式时不得进入 Standby",
+            com.chd.academicsniper.core.SniperCoordinator.shouldHoldInStandby(pastAct, allowGrabAfterDeadline = false, nowMs = now)
+        )
+
+        val sniperSrc = findUp("android/app/src/main/java/com/chd/academicsniper/ui/screens/SniperScreen.kt")!!
+            .readText(Charsets.UTF_8)
+        assertTrue("抢票控制台需展示单次测试与反复测试按钮", sniperSrc.contains("\"单次测试\"") && sniperSrc.contains("\"反复测试\""))
+        assertTrue("抢票控制台需包含前台倒计时提醒", sniperSrc.contains("倒计时期间务必保持应用处于前台"))
+
+        // 2. 余票/活动缓存默认长期有效，设置页支持清除与切换有时限
+        assertEquals("缓存默认应为长期有效 (0)", 0, com.chd.academicsniper.core.ConfigStore.DEFAULT_CACHE_TTL_MINUTES)
+        val cacheSrc = findUp("android/app/src/main/java/com/chd/academicsniper/core/ActivityCache.kt")!!
+            .readText(Charsets.UTF_8)
+        assertTrue("ActivityCache 必须支持手动 clearAll()", cacheSrc.contains("fun clearAll()"))
+        val settingsSrc = findUp("android/app/src/main/java/com/chd/academicsniper/ui/screens/SettingsScreen.kt")!!
+            .readText(Charsets.UTF_8)
+        assertTrue("设置页需提供长期有效开关", settingsSrc.contains("label = \"缓存长期有效\""))
+        assertTrue("设置页需提供清除活动与余票缓存入口", settingsSrc.contains("title = \"清除活动与余票缓存\""))
+
+        // 3. GitHub APK 更新下载国内加速与 APK 魔数校验
+        val rawApkUrl = "https://github.com/sany1i/chd-academic-sniper/releases/download/v1.4.2/app-release.apk"
+        val mirrorCandidates = com.chd.academicsniper.core.AppUpdater.buildDownloadCandidates(rawApkUrl, preferMirror = true)
+        assertTrue("开启加速时应包含多个镜像 + 直连兜底", mirrorCandidates.size == com.chd.academicsniper.core.AppUpdater.DOWNLOAD_MIRRORS.size + 1)
+        assertTrue("首位候选应走加速节点", mirrorCandidates.first().first.startsWith("国内加速"))
+        assertEquals("末位候选必须是 GitHub 直连兜底", "GitHub 直连" to rawApkUrl, mirrorCandidates.last())
+
+        val directOnly = com.chd.academicsniper.core.AppUpdater.buildDownloadCandidates(rawApkUrl, preferMirror = false)
+        assertEquals("关闭加速时仅直连", listOf("GitHub 直连" to rawApkUrl), directOnly)
+
+        val tmpDir = kotlin.io.path.createTempDirectory("apk-check-test").toFile()
+        try {
+            val validApk = File(tmpDir, "ok.apk").apply {
+                writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(64))
+            }
+            val fakeHtml = File(tmpDir, "fake.apk").apply {
+                writeText("<html><body>502 Bad Gateway</body></html>")
+            }
+            assertTrue("合法 ZIP/APK 魔数应通过校验", com.chd.academicsniper.core.AppUpdater.isValidApkFile(validApk, minBytes = 16L))
+            assertFalse("镜像返回 HTML 页面必须被拦截", com.chd.academicsniper.core.AppUpdater.isValidApkFile(fakeHtml, minBytes = 16L))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
 /** 从测试工作目录(android/app)逐级向上找源码文件, 兼容在不同目录下执行 Gradle */
     private fun findUp(relPath: String): File? {
         val normalized = relPath.replace('/', File.separatorChar)

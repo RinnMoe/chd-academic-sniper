@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Login
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.OpenInBrowser
@@ -40,6 +41,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -98,7 +101,8 @@ fun SettingsScreen(vm: AppViewModel) {
     var intervalMs by remember { mutableStateOf(cfg.intervalMs.toFloat()) }
     var maxRetries by remember { mutableStateOf(cfg.maxRetries.toFloat()) }
     var concurrency by remember { mutableStateOf(cfg.concurrency.toFloat()) }
-    var cacheTtl by remember { mutableStateOf(cfg.cacheTtlMinutes.toFloat()) }
+    var cachePermanent by remember { mutableStateOf(cfg.cacheTtlMinutes <= 0) }
+    var cacheTtl by remember { mutableStateOf(cfg.lastTimedCacheTtlMinutes.toFloat()) }
     var liveVotes by remember { mutableStateOf(cfg.liveVotes) }
     var webhook by remember { mutableStateOf(cfg.webhookUrl) }
     var baseUrl by remember { mutableStateOf(cfg.baseUrl) }
@@ -267,16 +271,36 @@ fun SettingsScreen(vm: AppViewModel) {
 
         // ---------------- 通用与保活 ----------------
         SettingsSection("通用") {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                SliderRow(
-                    label = "缓存有效期",
-                    value = cacheTtl,
-                    range = 10f..720f,
-                    steps = 70,
-                    display = "${cacheTtl.toInt()} 分钟",
-                    onValueChange = { cacheTtl = it; cfg.cacheTtlMinutes = it.toInt() }
-                )
+            SwitchRow(
+                label = "缓存长期有效",
+                desc = if (cachePermanent) "关闭后可设过期时长" else "超过 ${cacheTtl.toInt()} 分钟后自动刷新",
+                checked = cachePermanent,
+                onCheckedChange = { permanent ->
+                    cachePermanent = permanent
+                    cfg.cacheTtlMinutes = if (permanent) 0 else cacheTtl.toInt()
+                }
+            )
+            if (!cachePermanent) {
+                SettingsDivider()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    SliderRow(
+                        label = "缓存有效期",
+                        value = cacheTtl,
+                        range = 10f..720f,
+                        steps = 70,
+                        display = "${cacheTtl.toInt()} 分钟",
+                        onValueChange = { cacheTtl = it; cfg.cacheTtlMinutes = it.toInt() }
+                    )
+                }
             }
+            SettingsDivider()
+            SettingsActionRow(
+                icon = Icons.Outlined.DeleteSweep,
+                title = "清除活动与余票缓存",
+                trailingText = if (vm.activities.isNotEmpty()) "${vm.activities.size} 场" else "空",
+                showChevron = false,
+                onClick = { vm.clearActivityCache() }
+            )
             SettingsDivider()
             SwitchRow(
                 label = "自动查余票",
@@ -298,7 +322,7 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingsDivider()
             SwitchRow(
                 label = "联调模式",
-                desc = "允许挂机已截止活动",
+                desc = "旧活动入队待命，手动触发测试",
                 checked = allowGrabAfterDeadline,
                 onCheckedChange = {
                     allowGrabAfterDeadline = it
@@ -553,8 +577,43 @@ fun SettingsScreen(vm: AppViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (rel.apk != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = vm.useUpdateMirror,
+                                onClick = { vm.updateUseUpdateMirror(true) },
+                                enabled = !vm.updateDownloading,
+                                label = { Text("国内加速", fontSize = 12.sp) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            )
+                            FilterChip(
+                                selected = !vm.useUpdateMirror,
+                                onClick = { vm.updateUseUpdateMirror(false) },
+                                enabled = !vm.updateDownloading,
+                                label = { Text("GitHub 直连", fontSize = 12.sp) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            )
+                        }
+                    }
                     if (vm.updateDownloading) {
                         val p = vm.updateProgress
+                        val routePrefix = vm.updateDownloadRoute?.let { "$it · " }.orEmpty()
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (p != null) {
                                 LinearProgressIndicator(
@@ -562,7 +621,7 @@ fun SettingsScreen(vm: AppViewModel) {
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Text(
-                                    text = "下载中 ${(p * 100).toInt()}% (${AppUpdater.formatSize(vm.updateDownloadedBytes)} / ${AppUpdater.formatSize(vm.updateTotalBytes)})",
+                                    text = "${routePrefix}下载中 ${(p * 100).toInt()}% (${AppUpdater.formatSize(vm.updateDownloadedBytes)} / ${AppUpdater.formatSize(vm.updateTotalBytes)})",
                                     fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -570,7 +629,7 @@ fun SettingsScreen(vm: AppViewModel) {
                             } else {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                 Text(
-                                    text = "正在连接 GitHub 下载…",
+                                    text = "正在通过 ${vm.updateDownloadRoute ?: if (vm.useUpdateMirror) "国内加速节点" else "GitHub 直连"} 连接…",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

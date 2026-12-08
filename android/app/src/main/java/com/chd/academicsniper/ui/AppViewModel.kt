@@ -449,6 +449,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         syncing = true
     }
 
+    /** 手动清除本地活动列表与余票详情缓存 */
+    fun clearActivityCache() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                container.activityCache.clearAll()
+            }
+            activities = emptyList()
+            totalCount = 0
+            cacheSavedAt = null
+            cachePartial = true
+            cacheError = null
+            page = 1
+            toast = "已清除活动与余票缓存"
+        }
+    }
+
     suspend fun syncTime(): com.chd.academicsniper.core.SyncResult {
         val running = coordinator.hasRunningTasks
         if (!running) {
@@ -564,7 +580,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             refreshTasks()
             toast = outcome.error
                 ?: outcome.rejected.firstOrNull()?.let { "部分未入队：${it.reason}" }
-                ?: "已锁定 ${outcome.started.size} 场活动，倒计时已启动"
+                ?: if (outcome.standbyCount > 0 && outcome.standbyCount == outcome.started.size) {
+                    "已加入抢票队列（待命测试，请前往抢票页手动触发）"
+                } else {
+                    "已锁定 ${outcome.started.size} 场活动，倒计时已启动"
+                }
         }
     }
 
@@ -578,6 +598,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         coordinator.stopAll()
         refreshTasks()
         toast = "已终止全部挂机任务"
+    }
+
+    /** 联调模式下手动触发队列中旧活动的反复测试 */
+    fun startRepeatedTest(id: String, activityName: String) {
+        if (coordinator.startRepeatedTest(id)) {
+            refreshTasks()
+            toast = "$activityName：已开始反复测试"
+        } else {
+            toast = "当前任务已在测试中"
+        }
+    }
+
+    /** 停止正在运行的反复测试，任务保留在待命队列中 */
+    fun stopRepeatedTest(id: String) {
+        coordinator.stopRepeatedTest(id)
+        refreshTasks()
+        toast = "已停止反复测试"
     }
 
     /**
@@ -600,6 +637,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val r = coordinator.instantGrab(id, p)
             toast = if (r.ok) "$activityName：${r.message}" else "未能抢票：${r.message}"
             val outcomeMsg = (r.message).ifEmpty { if (r.ok) "成功" else "失败" }
+            coordinator.recordManualTestResult(
+                activityId = id,
+                message = outcomeMsg,
+                success = r.verdict == com.chd.academicsniper.core.SniperEngine.Verdict.Success
+            )
             appendEngineLog("[手动强发 #$id] 响应: $outcomeMsg", if (r.ok) LogLevel.SUCCESS else LogLevel.WARN)
             // 写进引擎日志(桌面版是 appendLog, 这里复用日志区的事件槽)
             lastEvent = SniperEvent(
@@ -878,6 +920,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var updateDownloadError by mutableStateOf<String?>(null)
         private set
+    var updateDownloadRoute by mutableStateOf<String?>(null)
+        private set
+    var useUpdateMirror by mutableStateOf(container.config.useUpdateMirror)
+        private set
+
+    fun updateUseUpdateMirror(enabled: Boolean) {
+        container.config.useUpdateMirror = enabled
+        useUpdateMirror = enabled
+    }
 
     fun checkForUpdates(silent: Boolean = false) {
         if (updateChecking || updateDownloading) return
@@ -934,20 +985,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             updateDownloadedBytes = 0L
             updateTotalBytes = asset.sizeBytes
             updateDownloadError = null
+            updateDownloadRoute = null
+            val preferMirror = useUpdateMirror
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    AppUpdater.downloadApk(context.applicationContext, asset) { downloaded, total ->
-                        viewModelScope.launch(Dispatchers.Main) {
-                            updateDownloadedBytes = downloaded
-                            updateTotalBytes = total
-                            updateProgress = if (total > 0L) {
-                                (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                            } else null
+                    AppUpdater.downloadApk(
+                        context = context.applicationContext,
+                        asset = asset,
+                        preferMirror = preferMirror,
+                        onRouteChanged = { route ->
+                            viewModelScope.launch(Dispatchers.Main) {
+                                updateDownloadRoute = route
+                                updateProgress = null
+                                updateDownloadedBytes = 0L
+                            }
+                        },
+                        onProgress = { downloaded, total ->
+                            viewModelScope.launch(Dispatchers.Main) {
+                                updateDownloadedBytes = downloaded
+                                updateTotalBytes = total
+                                updateProgress = if (total > 0L) {
+                                    (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                } else null
+                            }
                         }
-                    }
+                    )
                 }
             }
             updateDownloading = false
+            updateDownloadRoute = null
             result.onSuccess { file ->
                 val ok = AppUpdater.installApk(context, file)
                 if (ok) {

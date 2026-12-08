@@ -24,7 +24,9 @@ class ConfigStore(context: Context) {
         const val DEFAULT_INTERVAL_MS = 150
         const val DEFAULT_MAX_RETRIES = 35
         const val DEFAULT_CONCURRENCY = 5
-        const val DEFAULT_CACHE_TTL_MINUTES = 120
+        /** 0 表示活动与余票缓存长期有效，>0 表示按分钟计时的限时缓存 */
+        const val DEFAULT_CACHE_TTL_MINUTES = 0
+        const val DEFAULT_TIMED_CACHE_TTL_MINUTES = 120
         const val DEFAULT_WATCHER_INTERVAL_MINUTES = 60
     }
 
@@ -65,10 +67,33 @@ class ConfigStore(context: Context) {
         get() = prefs.getInt("concurrency", DEFAULT_CONCURRENCY)
         set(v) = prefs.edit { putInt("concurrency", v.coerceIn(1, 20)) }
 
-    /** 活动缓存有效期(分钟) */
+    /**
+     * 活动与余票缓存有效期(分钟)。
+     * 0 表示长期有效（默认）；> 0 表示限时缓存（10~1440 分钟）。
+     */
     var cacheTtlMinutes: Int
-        get() = prefs.getInt("cacheTtlMinutes", DEFAULT_CACHE_TTL_MINUTES)
-        set(v) = prefs.edit { putInt("cacheTtlMinutes", v.coerceIn(1, 1440)) }
+        get() {
+            if (!prefs.getBoolean("cacheTtlModeV2", false)) return DEFAULT_CACHE_TTL_MINUTES
+            return prefs.getInt("cacheTtlMinutes", DEFAULT_CACHE_TTL_MINUTES).coerceIn(0, 1440)
+        }
+        set(v) {
+            val safe = v.coerceIn(0, 1440)
+            prefs.edit {
+                putBoolean("cacheTtlModeV2", true)
+                putInt("cacheTtlMinutes", safe)
+                if (safe > 0) putInt("lastTimedCacheTtlMinutes", safe)
+            }
+        }
+
+    /** 记录用户上次设置的限时缓存时长（切换回限时模式时恢复） */
+    var lastTimedCacheTtlMinutes: Int
+        get() = prefs.getInt("lastTimedCacheTtlMinutes", DEFAULT_TIMED_CACHE_TTL_MINUTES).coerceIn(10, 720)
+        set(v) = prefs.edit { putInt("lastTimedCacheTtlMinutes", v.coerceIn(10, 720)) }
+
+    /** 更新下载是否优先使用国内加速镜像（默认开启，失败自动切换并回落 GitHub 直连） */
+    var useUpdateMirror: Boolean
+        get() = prefs.getBoolean("useUpdateMirror", true)
+        set(v) = prefs.edit { putBoolean("useUpdateMirror", v) }
 
     /** 是否为活跃活动抓取实时余票 */
     var liveVotes: Boolean

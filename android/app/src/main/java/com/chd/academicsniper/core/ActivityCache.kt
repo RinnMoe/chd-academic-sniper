@@ -156,11 +156,22 @@ class ActivityCache(
         }
     }
 
-    /** 缓存是否新鲜: 非"未同步完"且未超过 TTL */
+    /** 缓存是否新鲜: 非"未同步完"且未超过 TTL（cacheTtlMinutes <= 0 表示长期有效） */
     fun isFresh(): Boolean {
         val c = cache ?: return false
-        val ttl = config.cacheTtlMinutes * 60_000L
-        return !c.partial && System.currentTimeMillis() - c.savedAt < ttl
+        if (c.partial) return false
+        val ttlMinutes = config.cacheTtlMinutes
+        if (ttlMinutes <= 0) return true
+        return System.currentTimeMillis() - c.savedAt < ttlMinutes * 60_000L
+    }
+
+    /** 主动清空本地活动与余票缓存（供设置页「清除缓存」调用） */
+    fun clearAll() {
+        detailCache.clear()
+        cache = null
+        lastError = null
+        runCatching { cacheFile.delete() }
+        notifyView()
     }
 
     fun getView(): CacheView {
@@ -193,11 +204,13 @@ class ActivityCache(
 
     // ---------------- 详情(45 秒短缓存 + 并发限流) ----------------
 
-    /** 取详情: 命中 45 秒短缓存则零请求 */
+    /** 取详情: 长期缓存模式下复用已拉取余票，限时模式下按 TTL 判定 */
     suspend fun getDetail(id: String): Activity? {
         val key = id
         detailCache[key]?.let { (t, data) ->
-            if (System.currentTimeMillis() - t < DETAIL_TTL_MS) return data
+            val ttlMinutes = config.cacheTtlMinutes
+            val fresh = if (ttlMinutes <= 0) true else (System.currentTimeMillis() - t < ttlMinutes * 60_000L)
+            if (fresh) return data
         }
         return getDetailFresh(id)
     }
@@ -342,15 +355,22 @@ class ActivityCache(
         try {
             val page = fetchPage(1)
             if (page.rows.isNotEmpty()) {
+                val prev = load()
+                val prevById = prev?.activities?.associateBy { it.id }.orEmpty()
                 for (row in page.rows) row.totalVotes = row.votes ?: 0
                 enrichRows(page.rows.filter { isActiveRow(it) })
                 for (row in page.rows) {
+                    if (row.remainingVotes == null) {
+                        prevById[row.id]?.remainingVotes?.let { oldVotes ->
+                            row.remainingVotes = oldVotes
+                            row.json.put("academicVotes", oldVotes)
+                        }
+                    }
                     if (!isActiveRow(row) && row.remainingVotes == null) {
                         row.remainingVotes = 0
                     }
                 }
 
-                val prev = load()
                 val byId = LinkedHashMap<String, Activity>()
                 prev?.activities?.forEach { byId[it.id] = it }
                 page.rows.forEach { byId[it.id] = it }     // 第一页覆盖同 id
@@ -434,6 +454,14 @@ class ActivityCache(
                 }
                 if (newIds == 0) break                 // 服务器重复返回同一批(分页异常), 防死循环
                 if (pageTotal > 0 && seen.size >= pageTotal) break
+            }
+
+            // 保留旧缓存中已手动探测到的实时余票，避免全量同步覆盖掉未重新探测的行
+            val prevById = load()?.activities?.associateBy { it.id }.orEmpty()
+            for (row in all) {
+                if (row.remainingVotes == null) {
+                    prevById[row.id]?.remainingVotes?.let { row.remainingVotes = it }
+                }
             }
 
             // 仅对活跃行抓取实时余票详情

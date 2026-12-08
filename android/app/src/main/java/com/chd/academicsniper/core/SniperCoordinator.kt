@@ -24,12 +24,31 @@ class SniperCoordinator(
     private val cache: ActivityCache
 ) {
 
+    companion object {
+        /**
+         * 联调模式下判定旧活动是否进入「待命测试」而不立即开火：
+         * 开启联调模式且活动开始时间（优先放票开始时间，缺省取活动开始时间）不晚于当前时间时，
+         * 入队后保持待命，等待用户在抢票大厅手动点击「单次测试」或「反复测试」。
+         */
+        fun shouldHoldInStandby(
+            activity: Activity,
+            allowGrabAfterDeadline: Boolean,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (!allowGrabAfterDeadline) return false
+            val startMs = activity.ticketStartMs ?: activity.startMs ?: return false
+            return startMs <= nowMs
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     class RunningTask(
         val snapshot: SniperTask,
-        val engine: SniperEngine,
-        val job: Job
+        val detail: Activity,
+        val profile: UserProfile,
+        @Volatile var engine: SniperEngine? = null,
+        @Volatile var job: Job? = null
     )
 
     private val tasks = ConcurrentHashMap<String, RunningTask>()
@@ -42,7 +61,8 @@ class SniperCoordinator(
     var onEvent: ((SniperEvent) -> Unit)? = null
     var onTasksChanged: (() -> Unit)? = null
 
-    val hasRunningTasks: Boolean get() = tasks.isNotEmpty()
+    val hasRunningTasks: Boolean
+        get() = tasks.values.any { it.engine?.isRunning == true || it.job?.isActive == true }
 
     fun list(): List<SniperTask> {
         val advanceMs = config.advanceMs.toLong()
@@ -73,22 +93,29 @@ class SniperCoordinator(
         GrabGate.error(activity, config.allowGrabAfterDeadline)
 
     data class Rejected(val id: String, val name: String, val reason: String)
-    data class StartOutcome(val started: List<String>, val rejected: List<Rejected>, val error: String?)
+    data class StartOutcome(
+        val started: List<String>,
+        val rejected: List<Rejected>,
+        val error: String?,
+        val standbyCount: Int = 0
+    )
 
     /**
      * 加入挂机队列(可多场并发)。
      * 已在队列中的会被跳过; 抢票已截止的会被拒绝并给出原因。
+     * 联调模式下，开始时间早于当前的旧活动进入待命状态，不自动开火。
      */
     suspend fun startTasks(activityIds: List<String>, profile: UserProfile): StartOutcome {
         if (activityIds.isEmpty()) return StartOutcome(emptyList(), emptyList(), "缺少目标活动 ID")
 
         val started = ArrayList<String>()
         val rejected = ArrayList<Rejected>()
+        var standbyCount = 0
 
         for (rawId in activityIds) {
             val id = rawId.trim()
             if (id.isEmpty()) continue
-            if (tasks[id]?.engine?.isRunning == true) continue   // 已在挂机中
+            if (tasks.containsKey(id)) continue   // 已在挂机或待命队列中
 
             val detail = try {
                 cache.getDetail(id)
@@ -107,7 +134,29 @@ class SniperCoordinator(
                 continue
             }
 
-            val engine = SniperEngine(api, timeSync, notifier, SniperSettings.from(config))
+            val holdStandby = shouldHoldInStandby(
+                activity = detail,
+                allowGrabAfterDeadline = config.allowGrabAfterDeadline,
+                nowMs = timeSync.getNow()
+            )
+            if (holdStandby) {
+                val snapshot = SniperTask(
+                    activityId = id,
+                    activityName = detail.name,
+                    ticketStart = detail.ticketStart,
+                    ticketEnd = detail.ticketEnd,
+                    startedAt = System.currentTimeMillis(),
+                    isManualTest = true,
+                    phase = SniperTask.Phase.Standby,
+                    lastMessage = "联调待命：请选择「单次测试」或「反复测试」",
+                    remainingMs = 0L
+                )
+                tasks[id] = RunningTask(snapshot, detail, profile)
+                started.add(detail.name)
+                standbyCount++
+                continue
+            }
+
             val advanceMs = config.advanceMs.toLong()
             val initialRemaining = detail.ticketStartMs?.let {
                 maxOf(0L, timeSync.getRemainingMs(it - advanceMs))
@@ -118,58 +167,12 @@ class SniperCoordinator(
                 ticketStart = detail.ticketStart,
                 ticketEnd = detail.ticketEnd,
                 startedAt = System.currentTimeMillis(),
+                isManualTest = false,
                 remainingMs = initialRemaining
             )
-
-            engine.eventListener = { ev ->
-                lastEvent = ev
-                when (ev.type) {
-                    "countdown" -> {
-                        snapshot.remainingMs = ev.remainingMs ?: 0L
-                        snapshot.phase = SniperTask.Phase.Countdown
-                    }
-                    "firing" -> snapshot.phase = SniperTask.Phase.Firing
-                    "log" -> {
-                        snapshot.attempts = ev.attempt ?: snapshot.attempts
-                        snapshot.lastMessage = ev.msg.orEmpty()
-                        snapshot.phase = SniperTask.Phase.Retrying
-                    }
-                    "finish" -> {
-                        snapshot.success = ev.success == true
-                        snapshot.lastMessage = ev.message.orEmpty()
-                        snapshot.phase = if (ev.success == true) SniperTask.Phase.Success else SniperTask.Phase.Failed
-                        if (ev.success == true) cache.invalidateDetail(id)
-                    }
-                    "stopped" -> {
-                        snapshot.phase = SniperTask.Phase.Stopped
-                        snapshot.lastMessage = ev.message.orEmpty()
-                    }
-                }
-                onEvent?.invoke(ev)
-            }
-
-            val job = scope.launch {
-                try {
-                    engine.start(detail, profile)
-                } catch (e: Exception) {
-                    snapshot.phase = SniperTask.Phase.Failed
-                    snapshot.lastMessage = e.message.orEmpty()
-                    onEvent?.invoke(
-                        SniperEvent(
-                            type = "error", activityId = id, activityName = detail.name,
-                            message = e.message
-                        )
-                    )
-                } finally {
-                    tasks.remove(id)
-                    if (tasks.isEmpty()) {
-                        timeSync.unlock()
-                    }
-                    onTasksChanged?.invoke()
-                }
-            }
-
-            tasks[id] = RunningTask(snapshot, engine, job)
+            val running = RunningTask(snapshot, detail, profile)
+            tasks[id] = running
+            launchEngineForTask(running, removeOnFinish = true)
             started.add(detail.name)
         }
 
@@ -181,16 +184,109 @@ class SniperCoordinator(
             else "${rejected.size} 场活动均无法挂机：${rejected[0].reason}"
             return StartOutcome(emptyList(), rejected, err)
         }
-        return StartOutcome(started, rejected, null)
+        return StartOutcome(started, rejected, null, standbyCount = standbyCount)
+    }
+
+    /**
+     * 对队列中处于联调待命（或已结束测试）的任务手动启动「反复测试」。
+     * @return true 表示已成功启动；false 表示任务不存在或正在运行
+     */
+    fun startRepeatedTest(activityId: String): Boolean {
+        val running = tasks[activityId] ?: return false
+        if (running.engine?.isRunning == true || running.job?.isActive == true) return false
+        running.snapshot.attempts = 0
+        running.snapshot.success = false
+        running.snapshot.phase = SniperTask.Phase.Firing
+        running.snapshot.lastMessage = "已触发反复测试…"
+        launchEngineForTask(running, removeOnFinish = false)
+        onTasksChanged?.invoke()
+        return true
+    }
+
+    /** 停止正在执行的反复测试，但保留该联调任务在队列中（退回待命态） */
+    fun stopRepeatedTest(activityId: String) {
+        val running = tasks[activityId] ?: return
+        running.engine?.stop()
+        running.job?.cancel()
+        running.engine = null
+        running.job = null
+        if (running.snapshot.isManualTest) {
+            running.snapshot.phase = SniperTask.Phase.Standby
+            running.snapshot.lastMessage = "已停止反复测试，可重新触发"
+        }
+        if (!hasRunningTasks) {
+            timeSync.unlock()
+        }
+        onTasksChanged?.invoke()
+    }
+
+    private fun launchEngineForTask(running: RunningTask, removeOnFinish: Boolean) {
+        val snapshot = running.snapshot
+        val detail = running.detail
+        val id = snapshot.activityId
+        val engine = SniperEngine(api, timeSync, notifier, SniperSettings.from(config))
+
+        engine.eventListener = { ev ->
+            lastEvent = ev
+            when (ev.type) {
+                "countdown" -> {
+                    snapshot.remainingMs = ev.remainingMs ?: 0L
+                    snapshot.phase = SniperTask.Phase.Countdown
+                }
+                "firing" -> snapshot.phase = SniperTask.Phase.Firing
+                "log" -> {
+                    snapshot.attempts = ev.attempt ?: snapshot.attempts
+                    snapshot.lastMessage = ev.msg.orEmpty()
+                    snapshot.phase = SniperTask.Phase.Retrying
+                }
+                "finish" -> {
+                    snapshot.success = ev.success == true
+                    snapshot.lastMessage = ev.message.orEmpty()
+                    snapshot.phase = if (ev.success == true) SniperTask.Phase.Success else SniperTask.Phase.Failed
+                    if (ev.success == true) cache.invalidateDetail(id)
+                }
+                "stopped" -> {
+                    snapshot.phase = if (snapshot.isManualTest) SniperTask.Phase.Standby else SniperTask.Phase.Stopped
+                    snapshot.lastMessage = ev.message.orEmpty()
+                }
+            }
+            onEvent?.invoke(ev)
+        }
+
+        running.engine = engine
+        running.job = scope.launch {
+            try {
+                engine.start(detail, running.profile)
+            } catch (e: Exception) {
+                snapshot.phase = SniperTask.Phase.Failed
+                snapshot.lastMessage = e.message.orEmpty()
+                onEvent?.invoke(
+                    SniperEvent(
+                        type = "error", activityId = id, activityName = detail.name,
+                        message = e.message
+                    )
+                )
+            } finally {
+                running.engine = null
+                running.job = null
+                if (removeOnFinish) {
+                    tasks.remove(id)
+                }
+                if (!hasRunningTasks) {
+                    timeSync.unlock()
+                }
+                onTasksChanged?.invoke()
+            }
+        }
     }
 
     fun stop(activityId: String) {
         tasks[activityId]?.let {
-            it.engine.stop()
-            it.job.cancel()
+            it.engine?.stop()
+            it.job?.cancel()
             tasks.remove(activityId)
         }
-        if (tasks.isEmpty()) {
+        if (!hasRunningTasks) {
             timeSync.unlock()
         }
         onTasksChanged?.invoke()
@@ -198,11 +294,26 @@ class SniperCoordinator(
 
     fun stopAll() {
         tasks.values.forEach {
-            it.engine.stop()
-            it.job.cancel()
+            it.engine?.stop()
+            it.job?.cancel()
         }
         tasks.clear()
         timeSync.unlock()
+        onTasksChanged?.invoke()
+    }
+
+    /** 单次测试后回写队列中联调任务卡片的最近响应 */
+    fun recordManualTestResult(activityId: String, message: String, success: Boolean) {
+        val running = tasks[activityId] ?: return
+        if (!running.snapshot.isManualTest) return
+        running.snapshot.attempts += 1
+        running.snapshot.lastMessage = "单次测试：$message"
+        if (success) {
+            running.snapshot.success = true
+            running.snapshot.phase = SniperTask.Phase.Success
+        } else if (running.engine?.isRunning != true) {
+            running.snapshot.phase = SniperTask.Phase.Standby
+        }
         onTasksChanged?.invoke()
     }
 

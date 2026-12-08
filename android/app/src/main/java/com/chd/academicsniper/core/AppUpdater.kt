@@ -35,8 +35,17 @@ object AppUpdater {
         "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
 
     private const val CONNECT_TIMEOUT_MS = 12_000
+    private const val MIRROR_CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 30_000
     private const val MAX_REDIRECTS = 6
+    private const val MIN_APK_BYTES = 100_000L
+
+    /** 国内 GitHub Release 加速节点（按优先级依次尝试，最后自动回退 GitHub 直连） */
+    internal val DOWNLOAD_MIRRORS: List<Pair<String, String>> = listOf(
+        "国内加速 1" to "https://ghfast.top/",
+        "国内加速 2" to "https://gh-proxy.com/",
+        "国内加速 3" to "https://ghproxy.net/"
+    )
 
     private val EXPANDED_APK_HREF_REGEX = Regex(
         """href="([^"]*/releases/download/[^"]+\.apk)""""
@@ -318,9 +327,45 @@ object AppUpdater {
         return if (idx < 0) v to null else v.substring(0, idx) to v.substring(idx + 1).ifBlank { null }
     }
 
+    /**
+     * 构造 APK 下载候选线路列表：
+     * - 开启加速时优先遍历国内镜像节点，末尾固定兜底 GitHub 直连；
+     * - 关闭加速或非 github.com 链接时仅保留直连。
+     */
+    internal fun buildDownloadCandidates(
+        rawUrl: String,
+        preferMirror: Boolean
+    ): List<Pair<String, String>> {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (!preferMirror || !trimmed.startsWith("https://github.com/")) {
+            return listOf("GitHub 直连" to trimmed)
+        }
+        return DOWNLOAD_MIRRORS.map { (name, prefix) -> name to "$prefix$trimmed" } +
+            ("GitHub 直连" to trimmed)
+    }
+
+    /** 校验文件是否为合法 APK（大小下限 + ZIP/APK 魔数 PK\x03\x04，防止镜像站返回 HTML 错误页） */
+    internal fun isValidApkFile(file: File, minBytes: Long = MIN_APK_BYTES): Boolean {
+        if (!file.exists() || file.length() < minBytes) return false
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(4)
+                val read = input.read(header)
+                read == 4 &&
+                    header[0] == 0x50.toByte() &&
+                    header[1] == 0x4B.toByte() &&
+                    header[2] == 0x03.toByte() &&
+                    header[3] == 0x04.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
     fun downloadApk(
         context: Context,
         asset: ApkAsset,
+        preferMirror: Boolean = true,
+        onRouteChanged: (routeName: String) -> Unit = {},
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -330,48 +375,71 @@ object AppUpdater {
         val safeName = asset.name.replace(Regex("""[^a-zA-Z0-9._-]"""), "_")
         val target = File(dir, safeName)
         val temp = File(dir, "$safeName.part")
-        if (temp.exists()) temp.delete()
 
-        val conn = openConnection(asset.downloadUrl, accept = "application/octet-stream")
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw IOException("下载失败（HTTP $code）")
-            }
-            val headerLen = conn.contentLengthLong
-            val total = if (headerLen > 0L) headerLen else asset.sizeBytes
-            var downloaded = 0L
-            var lastEmit = 0L
-            conn.inputStream.use { input ->
-                FileOutputStream(temp).use { output ->
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n)
-                        downloaded += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 80 || (total > 0 && downloaded >= total)) {
-                            lastEmit = now
-                            onProgress(downloaded, total)
-                        }
-                    }
-                    output.flush()
-                }
-            }
-            onProgress(downloaded, if (total > 0) total else downloaded)
-            if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
-            }
-            return target
-        } catch (e: Exception) {
-            temp.delete()
-            throw e
-        } finally {
-            conn.disconnect()
+        val candidates = buildDownloadCandidates(asset.downloadUrl, preferMirror)
+        if (candidates.isEmpty()) {
+            throw IOException("安装包下载地址为空")
         }
+
+        var lastError: Exception? = null
+        for ((routeName, url) in candidates) {
+            if (temp.exists()) temp.delete()
+            onRouteChanged(routeName)
+            val isMirror = routeName != "GitHub 直连"
+            var conn: HttpURLConnection? = null
+            try {
+                conn = openConnection(
+                    rawUrl = url,
+                    accept = "application/octet-stream",
+                    connectTimeoutMs = if (isMirror) MIRROR_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS
+                )
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    throw IOException("$routeName 返回 HTTP $code")
+                }
+                val contentType = conn.contentType.orEmpty().lowercase()
+                if (contentType.contains("text/html")) {
+                    throw IOException("$routeName 返回网页而非安装包")
+                }
+                val headerLen = conn.contentLengthLong
+                val total = if (headerLen > 0L) headerLen else asset.sizeBytes
+                var downloaded = 0L
+                var lastEmit = 0L
+                conn.inputStream.use { input ->
+                    FileOutputStream(temp).use { output ->
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            output.write(buf, 0, n)
+                            downloaded += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmit >= 80 || (total > 0 && downloaded >= total)) {
+                                lastEmit = now
+                                onProgress(downloaded, total)
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                if (!isValidApkFile(temp) || (headerLen > 0L && downloaded < headerLen)) {
+                    throw IOException("$routeName 校验安装包失败")
+                }
+                onProgress(downloaded, if (total > 0) total else downloaded)
+                if (target.exists()) target.delete()
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                    temp.delete()
+                }
+                return target
+            } catch (e: Exception) {
+                temp.delete()
+                lastError = e
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        throw IOException("所有下载线路均失败：${lastError?.message ?: "网络异常"}", lastError)
     }
 
     fun installApk(context: Context, apkFile: File): Boolean {
@@ -417,13 +485,17 @@ object AppUpdater {
         return String.format(java.util.Locale.US, "%.1f MB", mb)
     }
 
-    private fun openConnection(rawUrl: String, accept: String): HttpURLConnection {
+    private fun openConnection(
+        rawUrl: String,
+        accept: String,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS
+    ): HttpURLConnection {
         var currentUrl = rawUrl
         repeat(MAX_REDIRECTS) {
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
-                connectTimeout = CONNECT_TIMEOUT_MS
+                connectTimeout = connectTimeoutMs
                 readTimeout = READ_TIMEOUT_MS
                 setRequestProperty("Accept", accept)
                 setRequestProperty("User-Agent", "CHD-Academic-Sniper-Android")

@@ -604,6 +604,10 @@ private fun ActionButton(
         CardAction.TestQueue -> FilledTonalButton(
             onClick = onQueue,
             shape = buttonShape,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            ),
             contentPadding = buttonPadding
         ) { Text("测试队列", fontSize = 12.5.sp, fontWeight = FontWeight.Medium) }
 

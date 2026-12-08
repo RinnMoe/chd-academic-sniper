@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Sync
@@ -82,7 +83,7 @@ fun SniperScreen(vm: AppViewModel) {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -149,6 +150,31 @@ fun SniperScreen(vm: AppViewModel) {
             }
         }
 
+        // 前台保活提醒（极简 M3 Tonal 提示条）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "倒计时期间务必保持应用处于前台",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+
         if (sideBySide) {
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1f).fillMaxSize()) { TaskList(vm) }
@@ -192,6 +218,8 @@ private fun TaskList(vm: AppViewModel) {
             TaskCard(
                 task = task,
                 onInstant = { vm.instantGrab(task.activityId, task.activityName) },
+                onRepeatTest = { vm.startRepeatedTest(task.activityId, task.activityName) },
+                onStopTest = { vm.stopRepeatedTest(task.activityId) },
                 onStop = { vm.stopTask(task.activityId) }
             )
         }
@@ -200,8 +228,15 @@ private fun TaskList(vm: AppViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TaskCard(task: SniperTask, onInstant: () -> Unit, onStop: () -> Unit) {
+private fun TaskCard(
+    task: SniperTask,
+    onInstant: () -> Unit,
+    onRepeatTest: () -> Unit,
+    onStopTest: () -> Unit,
+    onStop: () -> Unit
+) {
     val phaseText = when (task.phase) {
+        SniperTask.Phase.Standby -> "待命测试"
         SniperTask.Phase.Countdown -> "倒计时"
         SniperTask.Phase.Firing -> "冲刺中"
         SniperTask.Phase.Retrying -> "重试 #${task.attempts}"
@@ -295,12 +330,49 @@ private fun TaskCard(task: SniperTask, onInstant: () -> Unit, onStop: () -> Unit
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                FilledTonalButton(
-                    onClick = onInstant,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text("立即测试单发", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                if (task.isManualTest) {
+                    val repeating = task.phase == SniperTask.Phase.Firing || task.phase == SniperTask.Phase.Retrying
+                    FilledTonalButton(
+                        onClick = onInstant,
+                        enabled = !repeating,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("单次测试", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    if (repeating) {
+                        FilledTonalButton(
+                            onClick = onStopTest,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("停止测试", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onRepeatTest,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("反复测试", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onInstant,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("立即测试单发", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
                 FilledTonalButton(
                     onClick = onStop,
