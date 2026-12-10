@@ -23,6 +23,7 @@ class CoreRegressionTest {
         assertFalse(GrabGate.allowsRegistration(a, 30))
         assertFalse(GrabGate.allowsRegistration(a.copy(ticketEndMs = null), 20))
         assertFalse(GrabGate.allowsRegistration(null, 20))
+        assertEquals(CardAction.None, CardActions.of(a.copy(ticketEndMs = null), 20))
     }
     @Test fun firstPageRetainsHistoryAndDoesNotMutatePrevious() {
         val old = ActivityCacheSnapshot(listOf(Activity("old", "历史"), Activity("1", "旧", votes = 80)), 1, 2, false)
@@ -35,6 +36,18 @@ class CoreRegressionTest {
     @Test fun incompleteFullSyncRejected() {
         assertFailsWith<IllegalArgumentException> {
             ActivityCache.replaceComplete(null, listOf(ActivityPage(listOf(Activity("1", "活动")), 2)), 2)
+        }
+    }
+    @Test fun unknownTotalRequiresExplicitLastPage() {
+        val rows = listOf(Activity("1", "活动"))
+        assertFailsWith<IllegalArgumentException> {
+            ActivityCache.replaceComplete(null, listOf(ActivityPage(rows, null)), 2)
+        }
+        assertFalse(ActivityCache.replaceComplete(null, listOf(ActivityPage(rows, null, false)), 2).partial)
+    }
+    @Test fun mismatchedRegistrationDetailRejected() {
+        assertFailsWith<IllegalArgumentException> {
+            TicketRows.of(Registration("r", "a"), RegistrationDetail("wrong", "a"), null)
         }
     }
     @Test fun ticketDetailDoesNotInventAttendance() {

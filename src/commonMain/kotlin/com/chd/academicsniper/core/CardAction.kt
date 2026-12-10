@@ -8,7 +8,7 @@ object CardActions {
         activity.startMs?.let { now >= it } == true -> CardAction.Ongoing
         activity.isGrabNotStarted(now) -> CardAction.Reminder
         activity.isGrabWindowOpen(now) && activity.isSoldOut -> CardAction.SoldOut
-        activity.isGrabWindowOpen(now) -> CardAction.Register
+        GrabGate.allowsRegistration(activity, now) -> CardAction.Register
         else -> CardAction.None
     }
     fun isEnabled(action: CardAction): Boolean = action == CardAction.Reminder || action == CardAction.Register

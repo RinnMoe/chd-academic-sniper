@@ -93,5 +93,5 @@ data class AttendanceArchive(
     val typeCounts: List<AttendanceTypeCount>,
     val totalAttended: Int? = null
 )
-data class ActivityPage(val rows: List<Activity>, val total: Int?)
+data class ActivityPage(val rows: List<Activity>, val total: Int?, val hasMore: Boolean? = null)
 data class TicketStatus(val detail: RegistrationDetail?, val needInspect: Boolean?)

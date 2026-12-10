@@ -27,7 +27,7 @@ object ActivityCache {
         val old = previous?.activities.orEmpty().associateBy { it.id }
         val rows = pages.flatMap { it.rows }.distinctBy { it.id }
         val total = pages.last().total
-        require(total == null || rows.size >= total) { "Incomplete full sync" }
+        require(pages.last().hasMore != true && (if (total != null) rows.size >= total else pages.last().hasMore == false)) { "Incomplete full sync" }
         return ActivityCacheSnapshot(rows.map { preserveCapacity(old[it.id], it) }, now, total, false)
     }
 
