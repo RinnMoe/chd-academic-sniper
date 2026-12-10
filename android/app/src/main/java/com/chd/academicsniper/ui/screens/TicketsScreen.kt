@@ -150,7 +150,7 @@ fun TicketsScreen(vm: AppViewModel) {
                     ) {
                         Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("登记", fontSize = 13.sp)
+                        Text("手动记录", fontSize = 13.sp)
                     }
                 }
                 FilledTonalIconButton(
@@ -905,7 +905,7 @@ private fun AttendanceCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (record.isCustom) {
-                    Badge(text = "自主登记", fg = BadgeAmberFg, bg = BadgeAmberBg)
+                    Badge(text = "本地记录", fg = BadgeAmberFg, bg = BadgeAmberBg)
                 }
                 CreditBadge(Classification.creditOf(record.academicName, record.academicType, record.academicCode))
                 record.academicType?.let {

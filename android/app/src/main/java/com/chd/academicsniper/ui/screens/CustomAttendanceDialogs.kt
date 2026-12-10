@@ -93,7 +93,7 @@ fun AddCustomAttendanceDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = {
             Column {
-                Text("自主登记", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("手动记录", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Text(
                     text = "仅本地统计，不写入校方系统",
                     fontSize = 12.sp,
@@ -222,7 +222,7 @@ fun AddCustomAttendanceDialog(
                 enabled = name.isNotBlank(),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("登记")
+                Text("保存")
             }
         },
         dismissButton = {
@@ -296,7 +296,7 @@ fun CustomAttendanceDetailDialog(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "自主登记 · 仅本地保存",
+                    text = "本地记录 · 仅本机保存",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

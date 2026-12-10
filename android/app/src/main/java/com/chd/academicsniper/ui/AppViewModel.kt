@@ -885,7 +885,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 academicCode = null,
                 startTime = time?.trim()?.ifBlank { null },
                 endTime = null,
-                remarks = remarks?.trim()?.ifBlank { null } ?: "个人自主登记（活动系统无记录）",
+                remarks = remarks?.trim()?.ifBlank { null } ?: "本地手动记录",
                 isCustom = true,
                 academicOrganizer = organizer?.trim()?.ifBlank { null },
                 academicLecturer = lecturer?.trim()?.ifBlank { null },
@@ -894,7 +894,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) {
                 customAttendanceStore.add(record, accountId)
             }
-            toast = "自主登记成功"
+            toast = "已添加本地记录"
             loadAttendance()
         }
     }
@@ -921,7 +921,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 academicCode = null,
                 startTime = time?.trim()?.ifBlank { null },
                 endTime = null,
-                remarks = remarks?.trim()?.ifBlank { null } ?: "个人自主登记（活动系统无记录）",
+                remarks = remarks?.trim()?.ifBlank { null } ?: "本地手动记录",
                 isCustom = true,
                 academicOrganizer = organizer?.trim()?.ifBlank { null },
                 academicLecturer = lecturer?.trim()?.ifBlank { null },
@@ -935,14 +935,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 删除个人自主登记的出勤记录（仅限自建记录，官方归档不可删除） */
+    /** 删除个人本地手动记录（官方归档不可删除） */
     fun deleteCustomAttendance(id: String) {
         val accountId = currentAccountId() ?: return
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 customAttendanceStore.delete(id, accountId)
             }
-            toast = "自建记录已删除"
+            toast = "已删除本地记录"
             loadAttendance()
         }
     }
