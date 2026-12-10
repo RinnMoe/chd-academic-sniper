@@ -28,7 +28,9 @@ data class Activity(
     val votes: Int? = null,
     val ybm: Int? = null,
     val remainingVotes: Int? = null,
-    val totalVotes: Int? = null
+    val totalVotes: Int? = null,
+    /** 最近一次真实详情余票探测时间；配额或失败回退不得写入该字段。 */
+    val votesFetchedAt: Long? = null
 ) {
     init { require(id.isNotBlank()) }
     val needInspect: Boolean get() = inspectRaw == "是"

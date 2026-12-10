@@ -17,9 +17,13 @@ interface ActivityPreferences {
 }
 data class ActivitySettings(
     val cacheTtlMinutes: Int = 120,
-    val newActivityNotificationsEnabled: Boolean = false
+    val newActivityNotificationsEnabled: Boolean = false,
+    /** 余票单独短期缓存，不采用上游默认永久缓存。 */
+    val votesTtlSeconds: Int = 45,
+    val autoProbeVisibleVotes: Boolean = true
 ) {
-    init { require(cacheTtlMinutes > 0) }
+    init { require(cacheTtlMinutes > 0 && votesTtlSeconds > 0) }
+    val votesTtlMillis: Long get() = votesTtlSeconds * 1000L
 }
 interface ActivityNotifier {
     suspend fun notifyNewActivities(activities: List<Activity>)

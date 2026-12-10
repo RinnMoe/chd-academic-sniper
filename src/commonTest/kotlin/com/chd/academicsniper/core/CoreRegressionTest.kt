@@ -56,6 +56,85 @@ class CoreRegressionTest {
         assertEquals("1", rows.single { it.label == "报名状态位 (useState)" }.value)
         assertFalse(rows.any { it.label == "学生姓名" })
     }
+    @Test fun probesExpireIndependentlyOfListCache() {
+        val a = Activity("a", "活动", remainingVotes = 0, votesFetchedAt = 100)
+        assertFalse(ActivityCache.needsVotesProbe(a, 144, 45))
+        assertTrue(ActivityCache.needsVotesProbe(a, 145, 45))
+        assertTrue(ActivityCache.needsVotesProbe(a, 99, 45))
+        assertTrue(ActivityCache.needsVotesProbe(a.copy(votesFetchedAt = null), 144, 45))
+        assertTrue(ActivityCache.needsVotesProbe(a.copy(remainingVotes = null), 144, 45))
+        assertTrue(ActivityCache.needsVotesProbe(a.copy(remainingVotes = -1), 144, 45))
+        assertFailsWith<IllegalArgumentException> { ActivityCache.needsVotesProbe(a, 144, 0) }
+    }
+    @Test fun listRefreshPreservesLastRealProbe() {
+        val a = Activity("a", "旧", votes = 80, remainingVotes = 0, votesFetchedAt = 100)
+        val old = ActivityCacheSnapshot(listOf(a), 110, 1, false)
+        val page = ActivityPage(listOf(Activity("a", "新", votes = 80)), 1, false)
+        for (next in listOf(ActivityCache.mergeFirstPage(old, page, 200),
+            ActivityCache.replaceComplete(old, listOf(page), 200))) {
+            assertEquals("新", next.activities.single().name)
+            assertEquals(0, next.activities.single().remainingVotes)
+            assertEquals(100L, next.activities.single().votesFetchedAt)
+            assertTrue(ActivityCache.needsVotesProbe(next.activities.single(), 200, 45))
+        }
+        val older = ActivityPage(listOf(a.copy(remainingVotes = 10, votesFetchedAt = 90)), 1)
+        assertEquals(0, ActivityCache.mergeFirstPage(old, older, 200).activities.single().remainingVotes)
+        val newer = ActivityPage(listOf(a.copy(remainingVotes = 10, votesFetchedAt = 120)), 1)
+        assertEquals(10, ActivityCache.mergeFirstPage(old, newer, 200).activities.single().remainingVotes)
+        assertEquals("旧", old.activities.single().name)
+    }
+    @Test fun listQuotaIsNotMeasuredVotes() {
+        val page = ActivityPage(listOf(Activity("a", "活动", votes = 80, remainingVotes = 0)), 1, false)
+        val next = ActivityCache.mergeFirstPage(null, page, 200)
+        assertNull(next.activities.single().remainingVotes)
+        assertNull(next.activities.single().votesFetchedAt)
+        assertEquals(80, next.activities.single().totalVotes)
+    }
+    @Test fun onlyVisibleEligibleStaleRowsAreProbed() {
+        val rows = listOf(
+            Activity("new", "未探测"),
+            Activity("fresh", "已探测", remainingVotes = 3, votesFetchedAt = 190),
+            Activity("stale", "过期", remainingVotes = 3, votesFetchedAt = 100),
+            Activity("closed", "已截止", ticketEndMs = 199),
+            Activity("finished", "已结束", endMs = 199),
+            Activity("offpage", "不在当前页")
+        )
+        val snapshot = ActivityCacheSnapshot(rows, 190, rows.size, false)
+        assertEquals(listOf("stale", "new"), ActivityCache.votesProbeTargets(snapshot,
+            listOf("stale", "fresh", "closed", "finished", "new", "stale", "missing"), 200, 45))
+    }
+    @Test fun detailProbeRejectsMissingNegativeAndOlderSamples() {
+        val a = Activity("a", "活动", votes = 80, remainingVotes = 4, votesFetchedAt = 100)
+        val old = ActivityCacheSnapshot(listOf(a), 50, 1, false)
+        assertEquals(old, ActivityCache.updateDetail(old, Activity("a", "活动"), 120))
+        assertEquals(old, ActivityCache.updateDetail(old, Activity("a", "活动", votes = -1), 120))
+        assertEquals(old, ActivityCache.updateDetail(old, Activity("a", "活动", votes = 5), 90))
+        assertEquals(old, ActivityCache.updateDetail(old, Activity("other", "其他", votes = 1), 120))
+        val next = ActivityCache.updateDetail(old, Activity("a", "活动", votes = 0), 120)
+        assertEquals(0, next.activities.single().remainingVotes)
+        assertEquals(120L, next.activities.single().votesFetchedAt)
+        assertEquals(80, next.activities.single().totalVotes)
+        assertEquals(old.savedAt, next.savedAt)
+        assertEquals(4, old.activities.single().remainingVotes)
+    }
+    @Test fun invalidateOnlyMatchingActivityAfterMutation() {
+        val a = Activity("a", "活动", votes = 80, remainingVotes = 0, votesFetchedAt = 100)
+        val b = a.copy(id = "b")
+        val old = ActivityCacheSnapshot(listOf(a,b), 50, 2, false)
+        val next = ActivityCache.invalidateVotes(old, "a")
+        assertNull(next.activities.first().remainingVotes)
+        assertNull(next.activities.first().votesFetchedAt)
+        assertEquals(b, next.activities.last())
+        assertTrue(ActivityCache.needsVotesProbe(next.activities.first(), 120, 45))
+    }
+    @Test fun cachePoliciesAreSeparateAndFinite() {
+        val s = ActivitySettings()
+        assertEquals(120, s.cacheTtlMinutes)
+        assertEquals(45_000L, s.votesTtlMillis)
+        assertTrue(s.autoProbeVisibleVotes)
+        assertFailsWith<IllegalArgumentException> { ActivitySettings(votesTtlSeconds = 0) }
+        assertFailsWith<IllegalArgumentException> { ActivitySettings(cacheTtlMinutes = 0) }
+    }
     @Test fun countdown() {
         assertEquals("01:23:45.678", TimeUtil.formatCountdown(5025678))
     }

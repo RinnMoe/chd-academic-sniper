@@ -7,10 +7,14 @@ package com.chd.academicsniper.core
  */
 interface ActivityApi {
     suspend fun getActivityList(category: String = "", pageNum: Int = 1, pageSize: Int = 20): ActivityPage
+    /** 详情 votes 为校方实时余票（非列表配额）；缺值保留 null。
+     * 宿主记录探测请求开始时间，按账号/缓存世代校验后调用 updateDetail。
+     */
     suspend fun getActivityDetail(id: String): Activity?
     suspend fun queryMyRegistrations(): List<Registration>
     suspend fun queryRegistrationDetail(registrationId: String): RegistrationDetail?
     suspend fun queryPersonalRecords(): AttendanceArchive
+    /** 宿主在用户确认后重新核实报名资格、窗口和当前余票，不以缓存作提交依据。 */
     suspend fun submitRegistration(academicId: String): MutationResult
     suspend fun refundRegistration(registrationId: String): MutationResult
     suspend fun checkInTicket(scannedCode: String, academicId: String?): MutationResult
