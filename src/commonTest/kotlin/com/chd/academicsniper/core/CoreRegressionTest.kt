@@ -127,6 +127,18 @@ class CoreRegressionTest {
         assertEquals(b, next.activities.last())
         assertTrue(ActivityCache.needsVotesProbe(next.activities.first(), 120, 45))
     }
+    @Test fun staleZeroIsNotCurrentSoldOut() {
+        val a = Activity("a", "活动", ticketStartMs = 1, ticketEndMs = 1000,
+            remainingVotes = 0, votesFetchedAt = 100)
+        assertEquals(CardAction.SoldOut, CardActions.of(a, 144, 45))
+        assertFalse(GrabGate.allowsRegistration(a, 144, 45))
+        assertEquals("已抢光", VotesLabels.of(a, 144, 45).tag)
+        assertEquals(CardAction.Register, CardActions.of(a, 145, 45))
+        assertTrue(GrabGate.allowsRegistration(a, 145, 45))
+        assertEquals("上次余票（待刷新）", VotesLabels.of(a, 145, 45).tag)
+        assertEquals("0", VotesLabels.of(a, 145, 45).numerator)
+        assertEquals(CardAction.GrabEnded, CardActions.of(a, 1000, 45))
+    }
     @Test fun cachePoliciesAreSeparateAndFinite() {
         val s = ActivitySettings()
         assertEquals(120, s.cacheTtlMinutes)

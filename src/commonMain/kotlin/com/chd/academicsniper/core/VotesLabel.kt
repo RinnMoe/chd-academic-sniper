@@ -59,8 +59,9 @@ object VotesLabels {
      * 顺序不能反 —— 一场已结束且余票为 0 的活动必须显示「活动已结束」，
      * 而不是「已抢光」（这正是 v1.2.6 之前的缺陷形态）。
      */
-    fun of(activity: Activity, now: Long): VotesLabel {
-        val probed = activity.probedVotes              // null = 从未探测，不等于 0
+    fun of(activity: Activity, now: Long, ttlMillis: Long = DEFAULT_VOTES_TTL_MILLIS): VotesLabel {
+        val probed = activity.probedVotes?.takeIf { it >= 0 }
+        val fresh = ActivityCache.freshVotes(activity, now, ttlMillis)
         val cap = activity.votesCapacity
         val finished = activity.isFinished(now)
         val grabEnded = activity.isGrabEnded(now)
@@ -78,13 +79,16 @@ object VotesLabels {
             grabEnded ->
                 VotesLabel("抢票截止", numerator, denominator, VotesLabel.Tone.Warn)
 
-            probed != null && probed <= 0 ->
+            fresh == null && probed != null ->
+                VotesLabel("上次余票（待刷新）", numerator, denominator, VotesLabel.Tone.Muted)
+
+            fresh != null && fresh <= 0 ->
                 VotesLabel("已抢光", numerator, denominator, VotesLabel.Tone.Muted)
 
-            probed != null && probed <= URGENT_THRESHOLD ->
+            fresh != null && fresh <= URGENT_THRESHOLD ->
                 VotesLabel("紧张", numerator, denominator, VotesLabel.Tone.Warn)
 
-            probed != null ->
+            fresh != null ->
                 VotesLabel("余票", numerator, denominator, VotesLabel.Tone.Ok)
 
             else ->

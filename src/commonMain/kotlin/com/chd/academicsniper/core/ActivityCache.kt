@@ -37,6 +37,10 @@ object ActivityCache {
             fetchedAt < 0 || now < fetchedAt || now - fetchedAt >= ttlMillis
     }
 
+    /** 仅新鲜探测可用于当前余票状态，原始快照仍保留用于展示历史数值。 */
+    fun freshVotes(activity: Activity, now: Long, ttlMillis: Long = DEFAULT_VOTES_TTL_MILLIS): Int? =
+        if (needsVotesProbe(activity, now, ttlMillis)) null else activity.remainingVotes
+
     /** 按可见页选取需探测的活动；去重，过滤未知 ID 和已结束/已截止活动。
      * 实际请求、限流、取消、并发去重由宿主负责。
      */

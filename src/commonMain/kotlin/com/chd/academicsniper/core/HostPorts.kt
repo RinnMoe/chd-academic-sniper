@@ -15,11 +15,14 @@ interface ActivityPreferences {
     suspend fun load(): ActivitySettings
     suspend fun save(settings: ActivitySettings)
 }
+const val DEFAULT_VOTES_TTL_SECONDS = 45
+const val DEFAULT_VOTES_TTL_MILLIS = DEFAULT_VOTES_TTL_SECONDS * 1000L
+
 data class ActivitySettings(
     val cacheTtlMinutes: Int = 120,
     val newActivityNotificationsEnabled: Boolean = false,
     /** 余票单独短期缓存，不采用上游默认永久缓存。 */
-    val votesTtlSeconds: Int = 45,
+    val votesTtlSeconds: Int = DEFAULT_VOTES_TTL_SECONDS,
     val autoProbeVisibleVotes: Boolean = true
 ) {
     init { require(cacheTtlMinutes > 0 && votesTtlSeconds > 0) }
