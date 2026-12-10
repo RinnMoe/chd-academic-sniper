@@ -1,38 +1,21 @@
-<div align="center">
+# 学术活动助手 · MyCHU 移植核心
 
-<img src="android/app/src/main/res/drawable-nodpi/app_brand_icon.png" alt="Logo" width="100" />
+本分支是 sany1i/chd-academic-sniper 的 MyCHU 接入准备分支，原作者 sany1i，基线 [86931ad](https://github.com/sany1i/chd-academic-sniper/commit/86931ada27bb5d212a8200ac2d5136d7d186111e)。独立 Android 应用、资源与完整历史回归测试仍保留在本 Fork 的 master 分支。本分支不是独立 APK，也不包含 MyCHU 的实际网络适配。
 
-# 学术活动抢票助手 · Android
+## 使用边界
 
-<p>
-  <a href="https://github.com/sany1i/chd-academic-sniper/releases/latest">
-    <img src="https://img.shields.io/github/v/release/sany1i/chd-academic-sniper?logo=github&label=GitHub%20Release&style=for-the-badge" alt="Latest Release" />
-  </a>
-</p>
+- src/commonMain 是无 Android/JVM 平台 API、无凭证、无 HTTP 实现的 Kotlin 业务核心；当前 Gradle 仅配置 JVM 用于编译验证，MyCHU 可将源码及测试迁入自己的 shared。
+- ActivityApi：宿主提供类型化校方业务调用；AcademicIdentityProvider：宿主提供认证后的业务身份。
+- ActivityCacheStore、CustomAttendanceStore、ActivityPreferences、ActivityNotifier、ActivityClock 由宿主按账号与会话作用域实现；无默认适配器或全局单例。
+- 校方原始 JSON 转换、时区 Asia/Shanghai、身份门禁、请求错误分类及取消均由宿主处理；未知值保留 null，读取失败不能伪装为零记录。
+- 报名、退选和现场核销由用户明确操作，结果不明时先读回官方状态，不自动重放。原自动并发提交、提前开火、截止覆盖、Webhook 和独立后台服务不移植。
+- 分类、活动扩展属性、余票标签与部分时间显示规则源于原项目；校区启发式及学分分类需要在 MyCHU 内校验。状态位不视作官方出勤证据。
+- 自主登记与官方归档隔离；不伪造检票凭证。宿主负责缓存同步串行化、账号切换取消、存储原子性和通知调度。
 
-长安大学研究生学术活动抢票、票夹管理与出勤归档助手（Android 原生 Kotlin + Jetpack Compose）。
+## 构建
 
-</div>
+JDK 17，Gradle 8.9；运行 gradle jvmTest。没有 Gradle Wrapper，沿用原项目本地 Gradle 的方式。
 
-## 下载安装
+## 尚未完成
 
-前往 [Releases](https://github.com/sany1i/chd-academic-sniper/releases/latest) 下载最新的 *_release.apk 安装即可。应用内置 **设置 → 关于 → 检查更新**，支持直接从 GitHub 获取后续版本更新。
-
-## 主要功能
-
-- **活动大厅**：校园统一身份认证直连、分类/校区/学分/时段多维筛选、实时余票探测、一键预约抢票与挂机捡漏。
-- **抢票控制台**：NTP/服务器时钟毫秒级对齐、倒计时自动开火与实时日志流。
-- **我的票夹 & 出勤归档**：在线退选、现场扫码核销与 1:1 检票凭证、校级+院级学术学分与科创实践学分统计、自主登记线下活动。
-- **后台活动监控**：低功耗定时巡检（夜间 23:00–08:00 静默），发现新讲座立即通知提醒。
-- **检查更新 & 分享应用**：应用内检测 GitHub Releases 自动下载安装，支持扫码/链接/安装包一键分享。
-
-## 从源码构建
-
-需要 JDK 17、Android SDK (API 34) 与 Gradle 8.9：
-
-``bash
-cd android
-gradle testDebugUnitTest assembleRelease
-``
-
-详细设计说明见 [android/README.md](android/README.md)。
+真实 MyCHU 接口、校方 DTO 映射、网络/存储适配、UI、后台只读监控、完整上游测试迁移及真机联调均不在本次核心抽取内。完整同步仅在调用方确认所有页已成功读取后提交；只读票夹详情按需获取。原作者授权范围由 MyCHU 维护者留档确认。

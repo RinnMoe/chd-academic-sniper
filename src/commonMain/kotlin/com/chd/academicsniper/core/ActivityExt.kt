@@ -1,0 +1,77 @@
+package com.chd.academicsniper.core
+
+/**
+ * Activity 到业务分类的桥接。
+ *
+ * 分类规则本身是纯函数(见 Classification), 这里只负责把 Activity 的字段喂进去,
+ * 这样界面层可以直接写 `activity.credit` / `activity.campusGroup`, 不必到处拼参数。
+ */
+
+/** 学分归属 */
+val Activity.credit: CreditType
+    get() = Classification.creditOf(name, type, code)
+
+/** 校区归类。注意不能叫 campus —— 那个名字已被"校方原始 campus 字段"占用 */
+val Activity.campusGroup: String
+    get() = Classification.campusOf(address, campus, area)
+
+/** 活动时段(上午/下午/晚上) */
+val Activity.period: String
+    get() = Classification.periodOf(startTime)
+
+/** 活动状态；调用方提供当前时刻。 */
+fun Activity.status(now: Long): Classification.Status =
+    Classification.statusOf(ticketStartMs, ticketEndMs, startMs, endMs, now)
+
+/**
+ * 已探测到的实时余票。
+ * **null 表示"未探测", 不等于 0** —— 历史活动不抓详情(省流量),
+ * 若把它当 0 处理, 界面就会把每一场已结束的活动都谎报成"已抢光"。
+ */
+val Activity.probedVotes: Int?
+    get() = remainingVotes
+
+/** 有效配额(分母): 取配额快照与校方配额的较大者, 避免分母出现 0 */
+val Activity.votesCapacity: Int
+    get() = maxOf(totalVotes ?: 0, votes ?: 0)
+
+/**
+ * 余票展示用数值。
+ * 只有**确实探测过**才算数; 未探测时退回首屏配额快照仅用于展示"配额 N",
+ * 不参与"是否抢光"的判断。
+ */
+val Activity.displayVotes: Int
+    get() = remainingVotes ?: totalVotes ?: votes ?: 0
+
+/** 票是否已抢光: 必须是「已探测到 0」, 未探测一律不算抢光 */
+val Activity.isSoldOut: Boolean
+    get() = remainingVotes?.let { it <= 0 } ?: false
+
+/**
+ * 抢票窗口是否已开启且未截止。
+ * 与桌面版 v1.2.3 的合规口径一致: 抢票只允许在
+ * [academicTicketStarttime, academicTicketEndtime) 区间内进行。
+ */
+fun Activity.isGrabWindowOpen(now: Long): Boolean {
+    val s = ticketStartMs ?: return false
+    val e = ticketEndMs
+    return now >= s && (e == null || now < e)
+}
+
+/** 抢票是否已截止(无论是否还有余票) */
+fun Activity.isGrabEnded(now: Long): Boolean {
+    val e = ticketEndMs ?: return false
+    return now >= e
+}
+
+/** 抢票是否尚未开始 */
+fun Activity.isGrabNotStarted(now: Long): Boolean {
+    val s = ticketStartMs ?: return false
+    return now < s
+}
+
+/** 全文检索用的大写/小写归一化串(含学术主题、主讲人、内部代号、地址、电话) */
+val Activity.searchHaystack: String
+    get() = listOf(
+        name, theme, lecturer, organizer, code, address, area, phone
+    ).joinToString(" ") { it.orEmpty() }.lowercase()
